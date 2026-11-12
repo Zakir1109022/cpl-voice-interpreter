@@ -3,7 +3,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Bengali <-> English Meeting Interpreter",
+  title: "Meeting Interpreter",
   description: "Real-time translation powered by LiveKit Agents",
 };
 

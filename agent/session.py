@@ -206,6 +206,9 @@ class InterpreterManager:
 
         room_options = room_io.RoomOptions(
             audio_input=True,
+            # The interpreter stays audio-only: it must never subscribe to the
+            # participants' camera tracks. `video_input` defaults to disabled,
+            # so it is left unset on purpose.
             text_output=True,
             text_input=False,  # multi-session text input is not supported; UI uses status data
             participant_identity=identity,

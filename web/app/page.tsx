@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -9,9 +10,14 @@ import {
   useLocalParticipant,
   useParticipants,
   useRoomContext,
+  useTracks,
+  VideoTrack,
 } from "@livekit/components-react";
 import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from "livekit-client";
 import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
+
+// The shape `useTracks` returns for a concrete (non-placeholder) source.
+type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
 const TRANSLATED_TRACK_PREFIX = "translated-";
@@ -129,9 +135,9 @@ function connectionPresentation(state: ConnectionState): { label: string; tone: 
   }
 }
 
-function IconMic({ off = false }: { off?: boolean }) {
+function IconMic({ off = false, size = 16 }: { off?: boolean; size?: number }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
         d="M12 3.75a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5a2.5 2.5 0 0 0-2.5-2.5Z"
         stroke="currentColor"
@@ -151,6 +157,46 @@ function IconMic({ off = false }: { off?: boolean }) {
           strokeLinecap="round"
         />
       )}
+    </svg>
+  );
+}
+
+function IconCamera({ off = false, size = 16 }: { off?: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 8h3l1.6-2.2h7.8L17.5 8h3a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="13.2" r="3.1" stroke="currentColor" strokeWidth="1.6" />
+      {off && (
+        <path
+          d="M4.5 4.5l15 15"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  );
+}
+
+function IconRoom() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M4 6.5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M8 12h8M8 15.5h5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -451,6 +497,51 @@ function useTranslatedSpeaking(): Set<string> {
   return speaking;
 }
 
+/**
+ * The camera tracks of the people in the room.
+ *
+ * `useTracks` walks every participant in the room, including the interpreter agent.
+ * The agent never publishes a camera track - its `room_io` options leave
+ * `video_input` disabled - so the filter is belt-and-braces: the interpreter must
+ * never show up in the video grid either.
+ */
+function useCameraTracks(): CameraTrackReference[] {
+  const tracks = useTracks([Track.Source.Camera], { onlySubscribed: true });
+  return useMemo(
+    () => tracks.filter((track) => track.participant.kind !== ParticipantKind.AGENT),
+    [tracks],
+  );
+}
+
+function VideoTile({
+  trackRef,
+  localIdentity,
+  speaking,
+}: {
+  trackRef: CameraTrackReference;
+  localIdentity: string;
+  speaking: boolean;
+}) {
+  const name = displayNameOf(trackRef.participant);
+  const isLocal = trackRef.participant.identity === localIdentity;
+  const micOn = trackRef.participant.isMicrophoneEnabled;
+  return (
+    <figure className={`video-tile${speaking ? " video-tile--speaking" : ""}`}>
+      <VideoTrack trackRef={trackRef} className="video-tile-media" />
+      <div className="video-tile-foot">
+        <span className="video-tile-name">
+          {name}
+          {isLocal && <span className="chip chip--you">You</span>}
+        </span>
+        <span className={`video-tile-mic${micOn ? "" : " video-tile-mic--off"}`}>
+          <IconMic off={!micOn} size={14} />
+          <span className="sr-only">{micOn ? "Microphone on" : "Microphone muted"}</span>
+        </span>
+      </div>
+    </figure>
+  );
+}
+
 function useInterpreterStatus() {
   const room = useRoomContext();
   const [status, setStatus] = useState<InterpreterStatus | null>(null);
@@ -506,41 +597,45 @@ function ParticipantRow({
 
   const subtitle = language
     ? isLocal
-      ? `You speak ${LANGUAGE_INFO[language].name} · you hear ${LANGUAGE_INFO[targetOf(language, pair)].name}`
+      ? `Speaks ${LANGUAGE_INFO[language].name} · hears ${LANGUAGE_INFO[targetOf(language, pair)].name}`
       : `Hears ${LANGUAGE_INFO[targetOf(language, pair)].name}`
     : "Waiting for a language selection";
 
   return (
-    <li className={`participant${speaking ? " participant--speaking" : ""}`}>
-      <span className={`avatar avatar--${avatarVariant}${speaking ? " avatar--speaking" : ""}`}>
+    <li className={`roster-row${speaking ? " roster-row--speaking" : ""}`}>
+      <span className={`roster-avatar roster-avatar--${avatarVariant}`}>
         {initialsOf(name)}
+        <span className="roster-avatar-ring" aria-hidden="true" />
       </span>
-      <div className="participant-body">
-        <div className="participant-line">
-          <span className="participant-name">{name}</span>
+      <div className="roster-body">
+        <div className="roster-line">
+          <span className="roster-name">{name}</span>
           {isLocal && <span className="chip chip--you">You</span>}
-          {language && (
-            <span className={`chip chip--${language}`}>
-              {LANGUAGE_INFO[language].code} · {LANGUAGE_INFO[language].native}
+          {speaking && (
+            <span className="speak-bars" role="img" aria-label={`${name} is speaking`}>
+              <span />
+              <span />
+              <span />
             </span>
           )}
-          {!language && <span className="chip chip--warn">No language</span>}
         </div>
-        <div className="participant-sub">{subtitle}</div>
+        <div className="roster-sub">
+          {language ? (
+            <>
+              <span className={`chip chip--${language}`}>
+                {LANGUAGE_INFO[language].code} · {LANGUAGE_INFO[language].native}
+              </span>
+              <span className="roster-sub-text">{subtitle}</span>
+            </>
+          ) : (
+            <span className="chip chip--warn">No language</span>
+          )}
+        </div>
       </div>
-      <div className="participant-meta">
-        {speaking && (
-          <span className="speak-bars" role="img" aria-label={`${name} is speaking`}>
-            <span />
-            <span />
-            <span />
-          </span>
-        )}
-        <span className={`mic-state${micOn ? "" : " mic-state--off"}`}>
-          <IconMic off={!micOn} />
-          <span className="sr-only">{micOn ? "Microphone on" : "Microphone muted"}</span>
-        </span>
-      </div>
+      <span className={`mic-state${micOn ? "" : " mic-state--off"}`}>
+        <IconMic off={!micOn} />
+        <span className="sr-only">{micOn ? "Microphone on" : "Microphone muted"}</span>
+      </span>
     </li>
   );
 }
@@ -554,11 +649,15 @@ function RoomContent() {
   useTranslatedTrackRetry();
   useOnlyTranslatedAudio();
   const speakingByTranslation = useTranslatedSpeaking();
+  const cameraTracks = useCameraTracks();
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
   const localIdentity = local.localParticipant.identity;
   const micOn = local.isMicrophoneEnabled;
+  const cameraOn = local.isCameraEnabled;
   const connection = connectionPresentation(connectionState);
 
   const localPair = local.localParticipant.attributes?.pair;
@@ -625,58 +724,47 @@ function RoomContent() {
     }
   };
 
+  const toggleCamera = async () => {
+    setCameraBusy(true);
+    setCameraError(null);
+    try {
+      await local.localParticipant.setCameraEnabled(!cameraOn);
+    } catch (err) {
+      setCameraError(
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Camera permission was denied. Allow it in your browser and try again."
+          : "Could not start the camera.",
+      );
+    } finally {
+      setCameraBusy(false);
+    }
+  };
+
   return (
-    <div className="shell">
+    <div className="console">
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             <IconSpark />
           </span>
-          <div>
+          <div className="brand-copy">
             <h1 className="brand-title">Meeting Interpreter</h1>
             <p className="brand-sub">Live {PAIR_INFO[pair].label} interpretation</p>
           </div>
         </div>
         <div className="topbar-meta">
-          {room?.name && <span className="pill">{room.name}</span>}
+          {room?.name && (
+            <span className="pill">
+              <IconRoom />
+              {room.name}
+            </span>
+          )}
           <span className={`pill pill--${connection.tone}`}>
             <span className="dot" />
             {connection.label}
           </span>
         </div>
       </header>
-
-      <section className="card">
-        <div className="card-head">
-          <h2 className="section-label">Participants</h2>
-          <span className="counter">
-            {ordered.length} {ordered.length === 1 ? "person" : "people"}
-          </span>
-        </div>
-        <ul className="participants">
-          {ordered.map((participant) => (
-            <ParticipantRow
-              key={participant.identity}
-              participant={participant}
-              isLocal={participant.identity === localIdentity}
-              pair={pair}
-              speakingByTranslation={speakingByTranslation.has(participant.identity)}
-            />
-          ))}
-        </ul>
-        {others.length === 0 && (
-          <p className="hint" style={{ marginTop: "12px" }}>
-            You are the only person here. Share the room name so others can join.
-          </p>
-        )}
-        {others.length > 0 && !hasTargetLanguageListener && (
-          <p className="hint" style={{ marginTop: "12px" }}>
-            Nobody in this room speaks {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} yet.
-            The translation is produced but nobody can hear it until a{" "}
-            {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} speaker joins.
-          </p>
-        )}
-      </section>
 
       {presentation && status && (
         <div className={`status status--${presentation.tone}`} role="status" aria-live="polite">
@@ -706,34 +794,113 @@ function RoomContent() {
         </div>
       )}
 
-      <section className="card">
-        <div className="mic-row">
-          <div className="mic-copy">
-            <p className="mic-title">Your microphone</p>
-            <p className="mic-hint">
+      <div className="console-body">
+        <section className="stage" aria-label="Meeting stage">
+          {cameraTracks.length > 0 ? (
+            <div className="stage-grid">
+              {cameraTracks.map((trackRef) => (
+                <VideoTile
+                  key={trackRef.participant.identity}
+                  trackRef={trackRef}
+                  localIdentity={localIdentity}
+                  speaking={speakingByTranslation.has(trackRef.participant.identity)}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="stage-empty">
+              <span className="stage-empty-mark" aria-hidden="true">
+                <IconCamera size={26} />
+              </span>
+              <p className="stage-empty-title">No video yet</p>
+              <p className="stage-empty-text">
+                Turn your camera on to join the conversation on video. Audio interpretation
+                works either way.
+              </p>
+            </div>
+          )}
+
+          <div className="dock">
+            <div className="dock-group">
+              <button
+                type="button"
+                className={`dock-btn${micOn ? " dock-btn--live" : ""}`}
+                onClick={toggleMicrophone}
+                disabled={micBusy || connectionState !== ConnectionState.Connected}
+                aria-pressed={micOn}
+                title={micOn ? "Mute microphone" : "Unmute microphone"}
+              >
+                <span className="dock-btn-icon">
+                  <IconMic off={!micOn} size={20} />
+                </span>
+                <span className="dock-btn-label">
+                  {micBusy ? "Please wait…" : micOn ? "Mute" : "Unmute"}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${cameraOn ? " dock-btn--live" : ""}`}
+                onClick={toggleCamera}
+                disabled={cameraBusy || connectionState !== ConnectionState.Connected}
+                aria-pressed={cameraOn}
+                title={cameraOn ? "Turn camera off" : "Turn camera on"}
+              >
+                <span className="dock-btn-icon">
+                  <IconCamera off={!cameraOn} size={20} />
+                </span>
+                <span className="dock-btn-label">
+                  {cameraBusy ? "Please wait…" : cameraOn ? "Stop video" : "Start video"}
+                </span>
+              </button>
+            </div>
+            <p className="dock-hint">
               {micOn
-                ? "Live — your speech is being interpreted for the other participants."
-                : "Muted. Unmute to let others hear and be interpreted."}
+                ? "Your voice is being interpreted for the room."
+                : "You are muted. Unmute to speak and be interpreted."}
             </p>
           </div>
-          <button
-            type="button"
-            className={`btn ${micOn ? "btn--danger" : "btn--primary"}`}
-            onClick={toggleMicrophone}
-            disabled={micBusy || connectionState !== ConnectionState.Connected}
-            aria-pressed={micOn}
-          >
-            <IconMic off={!micOn} />
-            {micBusy ? "Please wait…" : micOn ? "Mute microphone" : "Start speaking"}
-          </button>
-        </div>
-        {micError && <p className="error-text">{micError}</p>}
-      </section>
 
-      <div className="shell-footer">
-        <span>You hear the interpretation only — raw voices are muted.</span>
-        <span>The interpreter runs in the background.</span>
-        <span>Signed in as {displayNameOf(local.localParticipant)}</span>
+          {(micError || cameraError) && (
+            <p className="error-text">{micError ?? cameraError}</p>
+          )}
+        </section>
+
+        <aside className="roster" aria-label="Participants">
+          <div className="roster-head">
+            <h2 className="section-label">Participants</h2>
+            <span className="counter">
+              {ordered.length} {ordered.length === 1 ? "person" : "people"}
+            </span>
+          </div>
+          <ul className="roster-list">
+            {ordered.map((participant) => (
+              <ParticipantRow
+                key={participant.identity}
+                participant={participant}
+                isLocal={participant.identity === localIdentity}
+                pair={pair}
+                speakingByTranslation={speakingByTranslation.has(participant.identity)}
+              />
+            ))}
+          </ul>
+          {others.length === 0 && (
+            <p className="roster-note">
+              You are the only person here. Share the room name so others can join.
+            </p>
+          )}
+          {others.length > 0 && !hasTargetLanguageListener && (
+            <p className="roster-note roster-note--warn">
+              Nobody in this room speaks {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} yet.
+              The translation is produced but nobody can hear it until a{" "}
+              {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} speaker joins.
+            </p>
+          )}
+          <div className="roster-foot">
+            <span>You hear the interpretation only — raw voices are muted.</span>
+            <span>The interpreter runs in the background.</span>
+            <span>Signed in as {displayNameOf(local.localParticipant)}</span>
+          </div>
+        </aside>
       </div>
 
       <RoomAudioRenderer />
@@ -763,6 +930,11 @@ export default function Home() {
   };
 
   const languageOptions = languagesOf(pair);
+
+  const onJoinSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void fetchToken();
+  };
 
   const fetchToken = async () => {
     const entered = (identityInput.current?.value ?? identity).trim();
@@ -810,18 +982,18 @@ export default function Home() {
 
   return (
     <main>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void fetchToken();
-        }}
-        className="card"
-        style={{ display: "flex", flexDirection: "column", gap: "1rem", width: "min(420px, 100%)" }}
-      >
-        <h1 className="brand-title" style={{ margin: 0 }}>
-          Join Meeting
-        </h1>
-        <label style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+      <form onSubmit={onJoinSubmit} className="join">
+        <div className="join-head">
+          <span className="brand-mark" aria-hidden="true">
+            <IconSpark />
+          </span>
+          <div className="brand-copy">
+            <h1 className="brand-title">Join Meeting</h1>
+            <p className="brand-sub">Live interpretation for the room</p>
+          </div>
+        </div>
+
+        <label className="field">
           <span className="section-label">Identity</span>
           <input
             ref={identityInput}
@@ -831,7 +1003,8 @@ export default function Home() {
             className="input"
           />
         </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+
+        <label className="field">
           <span className="section-label">Language pair</span>
           <select
             value={pair}
@@ -845,7 +1018,8 @@ export default function Home() {
             ))}
           </select>
         </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+
+        <label className="field">
           <span className="section-label">Your language</span>
           <select
             value={language}
@@ -860,10 +1034,11 @@ export default function Home() {
             ))}
           </select>
         </label>
-        <button type="submit" className="btn btn--primary" disabled={loading} style={{ justifyContent: "center" }}>
+
+        <button type="submit" className="btn btn--primary join-submit" disabled={loading}>
           {loading ? "Joining…" : "Join Room"}
         </button>
-        {error && <p className="error-text" style={{ margin: 0 }}>{error}</p>}
+        {error && <p className="error-text join-error">{error}</p>}
       </form>
     </main>
   );

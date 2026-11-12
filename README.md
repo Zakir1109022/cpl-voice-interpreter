@@ -2,7 +2,46 @@
 
 A real-time bidirectional meeting interpreter built with [LiveKit Agents](https://docs.livekit.io/agents/) (Python) and a Next.js (TypeScript) web client. A room runs one **language pair** — Bengali ⇄ English (`bn-en`), Bengali ⇄ Japanese (`bn-ja`) or English ⇄ Japanese (`en-ja`). For each remote participant, the agent creates a dedicated translation session that hears their speech in their selected language and publishes translated audio into the room under `translated-<target>-<source_identity>`; SFU-level track subscription permissions ensure each participant only receives translations into their selected language.
 
-The interpreter is **invisible in the meeting UI**: it stays a normal participant in the LiveKit room (its translated tracks have to be discoverable), but the web client filters it out of the participant list and the people counter. A participant hears **only the interpretation** — the raw voices of the other participants are unsubscribed client-side, and the talking effect on a participant's row is driven by the level of *their* translated track, so the row pulses while their interpretation plays.
+The interpreter is **invisible in the meeting UI**: it stays a normal participant in the LiveKit room (its translated tracks have to be discoverable), but the web client filters it out of the participant list, the people counter and the camera grid. A participant hears **only the interpretation** — the raw voices of the other participants are unsubscribed client-side, and the talking effect on a participant's row is driven by the level of *their* translated track, so the row pulses while their interpretation plays.
+
+Video is optional: a participant can turn their webcam on, and the camera feeds appear in a grid in the meeting stage. The interpreter stays **audio-only** — it never subscribes to the camera tracks.
+
+## The meeting layout
+
+The room page is a three-part console:
+
+- **Top bar** — the product mark, the active language pair, the room name and the connection state.
+- **Stage** (left, fills the width) — the camera grid. While nobody has a camera on, it shows a short "No video yet" placeholder instead. Below the grid sits the **control dock**: a microphone button and a camera button, side by side, with the active one highlighted in green and a one-line hint about the microphone state.
+- **Roster rail** (right, 340 px) — the participant list, each row with an avatar, the participant's name, their language chip, what they hear, and their microphone state. The rail carries the interpreter's guarantees ("You hear the interpretation only — raw voices are muted") and the signed-in identity at the bottom. It collapses below the stage on narrow screens.
+
+A participant's avatar and their video tile both pulse while their interpretation is playing. The dock buttons are the only controls that publish media; everything else in the room is read-only.
+
+### The control dock
+
+Both media controls live in one dock under the stage, so the microphone and the camera are always found in the same place and never look like separate features:
+
+| Button | Labels | Call |
+|---|---|---|
+| Microphone | `Unmute` / `Mute` | `LocalParticipant.setMicrophoneEnabled(!micOn)` |
+| Camera | `Start video` / `Stop video` | `LocalParticipant.setCameraEnabled(!cameraOn)` |
+
+The active button is highlighted green (`.dock-btn--live`). A hint line under the pair states the microphone state in words. Both buttons are disabled until the room is connected, show `Please wait…` while the call is in flight, and surface a `NotAllowedError` as a permission message next to the dock instead of an unhandled rejection.
+
+The camera is off by default, so an audio-only meeting shows the "No video yet" placeholder rather than an empty frame — the layout still reads as a conversation.
+
+### Frontend structure
+
+The whole client lives in `web/app/page.tsx`; all styling lives in `web/app/globals.css`.
+
+The stylesheet is token-driven: every colour, radius and shadow comes from a `--interp-*` custom property in `:root`, so a theme change is a `:root` edit. Class names follow a BEM-ish convention — `.roster-row`, `.roster-row--speaking`, `.dock-btn`, `.dock-btn--live` — so the modifier rules stay next to their base rule.
+
+Three layout rules are worth knowing before editing:
+
+- `.video-tile-media` is absolutely positioned inside the tile. `height: 100%` on a child of an `aspect-ratio` box is not reliable across engines, so the media is placed with `inset: 0` instead.
+- The roster row's speaking ring is a **separate element** (`.roster-avatar-ring`) rather than a border on the avatar. Animating a border would restart the avatar's gradient on every pulse.
+- Any new animation must be registered in the `prefers-reduced-motion` block at the end of the stylesheet, alongside `.speak-bars span` and `.roster-row--speaking .roster-avatar-ring`.
+
+`@livekit/components-styles` is imported in `web/app/layout.tsx`, so the stock `VideoTrack` CSS is already global and the stock `.lk-participant-media-video` rules apply without extra styling.
 
 
 ## Quickstart
@@ -38,19 +77,22 @@ cd web
 npm install
 cp .env.example .env.local
 # Set NEXT_PUBLIC_LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
-# (same LiveKit project as the agent) and optionally LIVEKIT_ROOM_NAME / AGENT_NAME
+# (same LiveKit project as the agent) and optionally LIVEKIT_ROOM_NAME /
+# AGENT_NAME / LANGUAGE_PAIR / TOKEN_TTL_SECONDS
 
 npm run dev
 # Open http://localhost:3000
 ```
 
-Join with an identity, choose a language pair and your language, then press **Start speaking (unmute)** to publish your microphone - the agent can only translate audio from participants who are unmuted. For the chosen pair, a participant receives translations into the partner language (`translated-<target>` tracks):
+Join with an identity, choose a language pair and your language, then press **Unmute** in the control dock to publish your microphone - the agent can only translate audio from participants who are unmuted. For the chosen pair, a participant receives translations into the partner language (`translated-<target>` tracks):
 
 - **Bengali ⇄ English** (`bn-en`): English speakers receive `translated-bn`, Bengali speakers receive `translated-en`
 - **Bengali ⇄ Japanese** (`bn-ja`): Bengali speakers receive `translated-ja`, Japanese speakers receive `translated-bn`
 - **English ⇄ Japanese** (`en-ja`): English speakers receive `translated-ja`, Japanese speakers receive `translated-en`
 
 Each translated track additionally carries the identity of the participant it was translated from (`translated-en-alice`), so the receiver knows whose interpretation is playing.
+
+Press **Start video** in the control dock to publish your webcam. The browser asks for camera permission; after granting it, a tile per camera appears in the stage grid. The camera is off by default, and the stage shows a "No video yet" placeholder until somebody turns a camera on, so audio-only meetings still read as a conversation.
 
 
 ## Configuration
@@ -111,6 +153,23 @@ The talking effect is consequently driven by the **translated track's own audio 
 
 The server's own speaking state is still used as a fallback (`useIsSpeaking`), so a participant whose own microphone is audible somewhere else in the room still pulses.
 
+## Video
+
+Camera is a plain LiveKit camera track — no server-side work is involved:
+
+- the token grant already carries `canPublish: true` and `canSubscribe: true` with no `canPublishSources` restriction (`web/app/api/token/route.ts`), so camera tracks are publishable and subscribable;
+- the agent's SFU permission list is built from the tracks **the agent itself** publishes (`agent/session.py`, `_recompute_permissions`), so it never restricts the participants' camera tracks;
+- the client collects the camera tracks with `useTracks([Track.Source.Camera], { onlySubscribed: true })` and filters out the interpreter agent (`useCameraTracks` in `web/app/page.tsx`);
+- the camera is turned on with `LocalParticipant.setCameraEnabled()` — the same call shape as the microphone toggle, driven by the dock button in `web/app/page.tsx`.
+
+Each camera track becomes a tile in the stage grid. The tile carries the participant's display name, a `You` chip for the local participant, and a microphone badge that reads green while their microphone is on and red while it is muted. A tile whose participant is speaking gets `.video-tile--speaking`, the same teal glow the roster row uses.
+
+The local camera preview is part of the grid, because `getTrackReferences` puts `room.localParticipant` first in its result.
+
+The interpreter stays **audio-only**. Its `room_io.RoomOptions` leave `video_input` unset, and in livekit-agents that option defaults to disabled, so the agent never subscribes to a camera track. This matters for privacy: the agent is a background service that translates speech, and it has no business seeing the participants' video.
+
+The three audio-scoped client mechanisms — `useOnlyTranslatedAudio`, `useTranslatedTrackRetry` and `useTranslatedSpeaking` — all key off `Track.Kind.Audio` or the `translated-` name prefix, so none of them touches a camera track.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -119,6 +178,9 @@ The server's own speaking state is still used as a fallback (`useIsSpeaking`), s
 | The agent logs the same warning although a listener is present | The listener's client failed to subscribe | Check the browser console for `trackSubscriptionFailed`; `useTranslatedTrackRetry` recovers the track automatically |
 | The interpreter shows up in the participant list | A stale web build | `cd web && npm run build` — the filter is client-side only |
 | The translation is produced but silent | The agent and the web client point at different LiveKit projects | Set the same `LIVEKIT_URL` / `NEXT_PUBLIC_LIVEKIT_URL` on both sides |
+| "Camera permission was denied" | The browser blocked the camera for this site | Allow the camera in the browser's site settings, then press **Start video** again |
+| The stage shows "No video yet" although a camera is on | The camera track is published but not yet subscribed | Wait a second; the tile appears as soon as the track is subscribed. Check the browser console for a subscription error |
+| The local camera preview is black or the video does not play | The browser tab is not allowed to autoplay media, or the camera is in use by another app | Check the browser console; the camera indicator in the OS toolbar shows whether the device is in use |
 
 ## Testing
 
@@ -126,7 +188,9 @@ The server's own speaking state is still used as a fallback (`useIsSpeaking`), s
 uv run pytest -q      # 130 tests: test_config.py, test_routing.py, test_prompts.py, test_session_permissions.py
 uv run ruff check .   # line length 100, rules: E, F, I, W, UP, B (web/ and docs/ excluded)
 
-cd web && npm run build   # compiles the Next.js client and type-checks /api/token
+cd web
+npx tsc --noEmit      # type-check the client
+npm run build         # compiles the Next.js client and type-checks /api/token
 ```
 
 Manual end-to-end check (two browsers, one `bn` speaker and one `en` listener):
@@ -136,3 +200,8 @@ Manual end-to-end check (two browsers, one `bn` speaker and one `en` listener):
 3. The listener must hear the speaker's English translation and see the speaker's row pulse while it plays.
 4. The speaker must hear the listener's Bengali translation.
 5. The status banner must show "Interpreter active" with the `BN → EN` chips.
+6. Press **Start video** in the speaker's browser: the stage must show a tile with the speaker's name, in that browser and in the other one.
+7. Press **Stop video**: the tiles must disappear from both browsers, and the stage must fall back to the "No video yet" placeholder.
+8. With the camera on, the listener must still hear **only** the translation — no raw voice — and the speaker's row must still pulse.
+9. The dock must show the microphone button as green while unmuted and grey while muted, with the hint line under it matching the state.
+10. The roster rail must sit to the right of the stage on a wide window and stack under it on a narrow one.

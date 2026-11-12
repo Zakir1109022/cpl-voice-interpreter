@@ -150,11 +150,43 @@ def track_name_for(target: str) -> str:
     return _TRACK_PREFIX + validate_language(target)
 
 
+def track_name_for_source(target: str, source_identity: str) -> str:
+    """Name of the translated track for one source participant.
+
+    The source identity is part of the name so a receiver can tell which
+    participant a translation came from. The receiver never sees the source's
+    own audio (it is unsubscribed), so the server also clears that
+    participant's speaking state - the translated track's own audio level is
+    the only signal left that tells who is talking.
+    """
+    language = validate_language(target)
+    identity = str(source_identity).strip()
+    if not identity:
+        return track_name_for(language)
+    return f"{_TRACK_PREFIX}{language}-{identity}"
+
+
+def source_identity_from_track_name(name: str | None) -> str | None:
+    """Extract the source participant identity from a translated track name."""
+    target = target_language_from_track_name(name)
+    if target is None or not name:
+        return None
+    remainder = name[len(_TRACK_PREFIX) :]
+    _, separator, identity = remainder.partition("-")
+    if not separator or not identity:
+        return None
+    return identity
+
+
 def target_language_from_track_name(name: str | None) -> str | None:
-    """Extract the target language from a translated track name, if valid."""
+    """Extract the target language from a translated track name, if valid.
+
+    Accepts both the plain name (``translated-en``) and the source-aware name
+    (``translated-en-alice``).
+    """
     if not name or not name.startswith(_TRACK_PREFIX):
         return None
-    candidate = name[len(_TRACK_PREFIX) :]
+    candidate = name[len(_TRACK_PREFIX) :].split("-", 1)[0]
     try:
         return validate_language(candidate)
     except UnsupportedLanguageError:

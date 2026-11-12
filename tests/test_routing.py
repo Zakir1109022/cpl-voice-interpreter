@@ -13,9 +13,11 @@ from agent.routing import (
     UnsupportedPairError,
     pair_from_metadata,
     parse_pair,
+    source_identity_from_track_name,
     target_language,
     target_language_from_track_name,
     track_name_for,
+    track_name_for_source,
     validate_language,
 )
 
@@ -176,6 +178,8 @@ class TestTrackNames:
             ("translated-en", "en"),
             ("translated-bn", "bn"),
             ("translated-ja", "ja"),
+            ("translated-en-alice", "en"),
+            ("translated-bn-asif", "bn"),
             ("translated-fr", None),
             ("roomio_audio", None),
             ("translated-", None),
@@ -186,3 +190,46 @@ class TestTrackNames:
     )
     def test_parse_track_name(self, name: str | None, expected: str | None) -> None:
         assert target_language_from_track_name(name) == expected
+
+
+class TestSourceAwareTrackNames:
+    """The source participant is encoded in the track name.
+
+    The receiver never hears the source's own audio - it is unsubscribed from
+    the raw microphone - so the server clears that participant's speaking state
+    for that receiver. The translated track name is the only thing that tells
+    the receiver whose translation it is playing.
+    """
+
+    def test_track_name_carries_the_source_identity(self) -> None:
+        assert track_name_for_source("en", "alice") == "translated-en-alice"
+
+    def test_without_an_identity_the_name_stays_plain(self) -> None:
+        assert track_name_for_source("en", "") == "translated-en"
+        assert track_name_for_source("en", "   ") == "translated-en"
+
+    def test_invalid_target_is_rejected(self) -> None:
+        with pytest.raises(UnsupportedLanguageError):
+            track_name_for_source("fr", "alice")
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("translated-en-alice", "alice"),
+            ("translated-bn-asif", "asif"),
+            ("translated-en-user.name@example.com", "user.name@example.com"),
+            ("translated-en", None),
+            ("translated-", None),
+            ("translated-fr-alice", None),
+            ("roomio_audio", None),
+            (None, None),
+            ("", None),
+        ],
+    )
+    def test_parse_source_identity(self, name: str | None, expected: str | None) -> None:
+        assert source_identity_from_track_name(name) == expected
+
+    def test_round_trip(self) -> None:
+        name = track_name_for_source("ja", "carol")
+        assert target_language_from_track_name(name) == "ja"
+        assert source_identity_from_track_name(name) == "carol"

@@ -10,10 +10,36 @@ import {
   useParticipants,
   useRoomContext,
 } from "@livekit/components-react";
-import { ConnectionState, ParticipantKind, RoomEvent } from "livekit-client";
-import type { Participant, RemoteParticipant } from "livekit-client";
+import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from "livekit-client";
+import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
 
 const STATUS_TOPIC = "interpreter-status";
+const TRANSLATED_TRACK_PREFIX = "translated-";
+
+// How often the translated tracks are sampled for their audio level.
+const SPEAKING_POLL_MS = 250;
+
+// Mean-square amplitude above which the translated track counts as speech.
+// Speech sits far above this; silence and low-level noise sit below it.
+const SPEAKING_LEVEL_THRESHOLD = 0.0005;
+
+/**
+ * Source participant encoded in a translated track name.
+ *
+ * The agent names its translated tracks `translated-<target>-<source_identity>`.
+ * The receiver unsubscribes from the source participant's raw microphone, so
+ * the server clears that participant's speaking state for this receiver - the
+ * translated track name is the only thing that says whose translation is
+ * playing.
+ */
+function sourceIdentityOf(trackName: string | undefined): string | null {
+  if (!trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return null;
+  const remainder = trackName.slice(TRANSLATED_TRACK_PREFIX.length);
+  const separator = remainder.indexOf("-");
+  if (separator < 0) return null;
+  const identity = remainder.slice(separator + 1).trim();
+  return identity.length > 0 ? identity : null;
+}
 
 type Language = "bn" | "en" | "ja";
 type PairCode = "bn-en" | "bn-ja" | "en-ja";
@@ -49,6 +75,7 @@ const STATUS_PRESENTATION: Record<string, { title: string; tone: StatusTone }> =
   language_error: { title: "Language needed", tone: "warning" },
   session_start_error: { title: "Interpreter could not start", tone: "error" },
   pipeline_error: { title: "Interpretation problem", tone: "error" },
+  audio_not_audible: { title: "Translation audio not reaching participants", tone: "error" },
 };
 
 function isLanguage(value: unknown): value is Language {
@@ -141,16 +168,6 @@ function IconSpark() {
   );
 }
 
-function IconBot() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="4.5" y="8" width="15" height="11" rx="3.5" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M12 8V4.8M12 4.8a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M9.5 13v1.6M14.5 13v1.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 function IconCheck() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -185,6 +202,253 @@ function statusIcon(tone: StatusTone) {
   if (tone === "error") return <IconWarning />;
   if (tone === "warning") return <IconWarning />;
   return <IconInfo />;
+}
+
+/**
+ * Retry the subscription to a translated track after the agent grants access.
+ *
+ * The interpreter agent publishes each translated track and then restricts it
+ * to the participants whose language matches the track target. That grant can
+ * reach the server a moment after the track appears, and a client that is
+ * denied a track does not retry on its own: the SDK gives up and fires
+ * `trackSubscriptionFailed`, leaving the participant silent even though the
+ * translation was produced. Re-requesting the subscription after a short
+ * delay recovers the track once the grant is in place.
+ */
+function useTranslatedTrackRetry() {
+  const room = useRoomContext();
+
+  useEffect(() => {
+    if (!room) return;
+
+    const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const retry = (participant: RemoteParticipant, trackSid: string, attempt: number) => {
+      const publication = participant.getTrackPublicationBySid(trackSid);
+      if (!publication) return;
+
+      const delay = Math.min(500 * 2 ** attempt, 5000);
+      const timer = setTimeout(() => {
+        retryTimers.delete(trackSid);
+        if (publication.isSubscribed) return;
+        try {
+          publication.setSubscribed(true);
+        } catch {
+          return;
+        }
+        if (attempt < 6) {
+          retry(participant, trackSid, attempt + 1);
+        }
+      }, delay);
+      retryTimers.set(trackSid, timer);
+    };
+
+    const handleFailed = (trackSid: string, participant?: RemoteParticipant) => {
+      if (!participant) return;
+      const publication = participant.getTrackPublicationBySid(trackSid);
+      if (!publication) return;
+      if (!publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return;
+      if (retryTimers.has(trackSid)) return;
+      retry(participant, trackSid, 0);
+    };
+
+    room.on(RoomEvent.TrackSubscriptionFailed, handleFailed);
+
+    // The agent's grant for a track can land after the client first tried to
+    // subscribe to it. The client does not retry on its own, so re-request the
+    // subscription when the translated track is published and whenever a
+    // translated track is still not subscribed.
+    const resubscribeUnsubscribed = () => {
+      for (const participant of room.remoteParticipants.values()) {
+        for (const publication of participant.trackPublications.values()) {
+          if (!publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) continue;
+          if (publication.isSubscribed) continue;
+          if (retryTimers.has(publication.trackSid)) continue;
+          retry(participant, publication.trackSid, 0);
+        }
+      }
+    };
+
+    const handlePublished = (publication: RemoteTrackPublication, participant?: RemoteParticipant) => {
+      if (!participant) return;
+      if (!publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return;
+      retry(participant, publication.trackSid, 0);
+    };
+
+    room.on(RoomEvent.TrackPublished, handlePublished);
+    room.on(RoomEvent.ParticipantConnected, resubscribeUnsubscribed);
+    room.on(RoomEvent.Connected, resubscribeUnsubscribed);
+
+    return () => {
+      room.off(RoomEvent.TrackSubscriptionFailed, handleFailed);
+      room.off(RoomEvent.TrackPublished, handlePublished);
+      room.off(RoomEvent.ParticipantConnected, resubscribeUnsubscribed);
+      room.off(RoomEvent.Connected, resubscribeUnsubscribed);
+      for (const timer of retryTimers.values()) {
+        clearTimeout(timer);
+      }
+      retryTimers.clear();
+    };
+  }, [room]);
+}
+
+/**
+ * Keep the raw microphone audio of the other participants out of the speakers.
+ *
+ * The interpreter agent publishes one translated track per source participant
+ * named `translated-<lang>-<source_identity>`, and that track is the only audio
+ * the local participant should hear. LiveKit plays every subscribed remote audio
+ * track, so without this the local participant also hears the other participant's
+ * untranslated speech on top of the interpretation.
+ *
+ * Only the remote participants' own microphone tracks are muted. The agent's
+ * translated tracks stay subscribed, and the agent keeps its own subscription
+ * to the source microphone, which is what the speech recognition needs.
+ *
+ * Side effect: the LiveKit server clears a publisher's speaking state for a
+ * subscriber that unsubscribes from it, so the muted speaker stops pulsing here.
+ * `useTranslatedSpeaking` restores the talking effect from the translated
+ * track's own audio level.
+ */
+function useOnlyTranslatedAudio() {
+  const room = useRoomContext();
+
+  useEffect(() => {
+    if (!room) return;
+
+    const muteRawAudio = () => {
+      for (const participant of room.remoteParticipants.values()) {
+        if (participant.kind === ParticipantKind.AGENT) continue;
+        for (const publication of participant.trackPublications.values()) {
+          if (publication.kind !== Track.Kind.Audio) continue;
+          if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) continue;
+          if (!publication.isSubscribed) continue;
+          try {
+            publication.setSubscribed(false);
+          } catch {
+            // Unsubscribing is best-effort; a failure only leaves the raw
+            // audio audible, it never breaks the translated track.
+          }
+        }
+      }
+    };
+
+    const handlePublished = (publication: RemoteTrackPublication, participant?: RemoteParticipant) => {
+      if (!participant) return;
+      if (participant.kind === ParticipantKind.AGENT) return;
+      if (publication.kind !== Track.Kind.Audio) return;
+      if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return;
+      try {
+        publication.setSubscribed(false);
+      } catch {
+        return;
+      }
+    };
+
+    room.on(RoomEvent.TrackPublished, handlePublished);
+    room.on(RoomEvent.ParticipantConnected, muteRawAudio);
+    room.on(RoomEvent.Connected, muteRawAudio);
+    muteRawAudio();
+
+    return () => {
+      room.off(RoomEvent.TrackPublished, handlePublished);
+      room.off(RoomEvent.ParticipantConnected, muteRawAudio);
+      room.off(RoomEvent.Connected, muteRawAudio);
+    };
+  }, [room]);
+}
+
+/**
+ * Report who is talking from the translated tracks, not from the server's
+ * active-speaker state.
+ *
+ * The receiver is unsubscribed from the other participants' raw microphones,
+ * and the server reacts to that: when a participant unsubscribes from a
+ * publisher, the server sends a speaker update that clears that publisher's
+ * speaking state for this receiver
+ * (`livekit-server` `pkg/rtc/room.go`, `onSubscribeStatusChanged`). The
+ * participant therefore stops showing a talking effect even though their
+ * translation is playing.
+ *
+ * The translated track carries the audio that is actually audible, so its own
+ * level is the truthful signal. `totalAudioEnergy` is the cumulative sum of
+ * squared samples and `totalSamplesDuration` the cumulative duration; the
+ * ratio of their deltas is the mean-square amplitude, which is well above zero
+ * while speech plays and near zero in silence.
+ */
+function useTranslatedSpeaking(): Set<string> {
+  const room = useRoomContext();
+  const [speaking, setSpeaking] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!room) return;
+
+    // previous cumulative counters, keyed by track sid
+    const previous = new Map<string, { energy: number; duration: number }>();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cancelled = false;
+
+    const poll = async () => {
+      if (cancelled) return;
+      const active = new Set<string>();
+
+      for (const participant of room.remoteParticipants.values()) {
+        if (participant.kind !== ParticipantKind.AGENT) continue;
+        for (const publication of participant.trackPublications.values()) {
+          if (publication.kind !== Track.Kind.Audio) continue;
+          const identity = sourceIdentityOf(publication.trackName);
+          if (!identity) continue;
+          const track = publication.track;
+          if (!isAudioTrack(track)) continue;
+
+          let stats;
+          try {
+            stats = await track.getReceiverStats();
+          } catch {
+            continue;
+          }
+          if (!stats) continue;
+
+          const energy = stats.totalAudioEnergy ?? 0;
+          const duration = stats.totalSamplesDuration ?? 0;
+          const before = previous.get(publication.trackSid);
+          previous.set(publication.trackSid, { energy, duration });
+
+          if (!before) continue; // first sample, no delta yet
+          const deltaEnergy = energy - before.energy;
+          const deltaDuration = duration - before.duration;
+          if (deltaDuration <= 0) continue;
+
+          // mean-square amplitude of the samples that arrived in this window
+          const level = deltaEnergy / deltaDuration;
+          if (level > SPEAKING_LEVEL_THRESHOLD) {
+            active.add(identity);
+          }
+        }
+      }
+
+      if (cancelled) return;
+      setSpeaking((current) => {
+        if (current.size === active.size && [...active].every((id) => current.has(id))) {
+          return current;
+        }
+        return active;
+      });
+    };
+
+    timer = setInterval(() => {
+      void poll();
+    }, SPEAKING_POLL_MS);
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+      previous.clear();
+    };
+  }, [room]);
+
+  return speaking;
 }
 
 function useInterpreterStatus() {
@@ -223,42 +487,44 @@ function ParticipantRow({
   participant,
   isLocal,
   pair,
+  speakingByTranslation,
 }: {
   participant: Participant;
   isLocal: boolean;
   pair: PairCode;
+  speakingByTranslation: boolean;
 }) {
-  const speaking = useIsSpeaking(participant);
-  const isAgent = participant.kind === ParticipantKind.AGENT;
+  const serverSpeaking = useIsSpeaking(participant);
+  // The translated track is the audio the local participant actually hears,
+  // so it decides the talking effect. The server's own active-speaker state
+  // is cleared once this client unsubscribes from the raw microphone.
+  const speaking = speakingByTranslation || serverSpeaking;
   const language = languageOf(participant);
   const name = displayNameOf(participant);
   const micOn = participant.isMicrophoneEnabled;
-  const avatarVariant = isAgent ? "ai" : (language ?? "unknown");
+  const avatarVariant = language ?? "unknown";
 
-  const subtitle = isAgent
-    ? `${PAIR_INFO[pair].label} interpreter`
-    : language
-      ? isLocal
-        ? `You speak ${LANGUAGE_INFO[language].name} · you hear ${LANGUAGE_INFO[targetOf(language, pair)].name}`
-        : `Hears ${LANGUAGE_INFO[targetOf(language, pair)].name}`
-      : "Waiting for a language selection";
+  const subtitle = language
+    ? isLocal
+      ? `You speak ${LANGUAGE_INFO[language].name} · you hear ${LANGUAGE_INFO[targetOf(language, pair)].name}`
+      : `Hears ${LANGUAGE_INFO[targetOf(language, pair)].name}`
+    : "Waiting for a language selection";
 
   return (
     <li className={`participant${speaking ? " participant--speaking" : ""}`}>
       <span className={`avatar avatar--${avatarVariant}${speaking ? " avatar--speaking" : ""}`}>
-        {isAgent ? <IconBot /> : initialsOf(name)}
+        {initialsOf(name)}
       </span>
       <div className="participant-body">
         <div className="participant-line">
           <span className="participant-name">{name}</span>
           {isLocal && <span className="chip chip--you">You</span>}
-          {isAgent && <span className="chip chip--agent">AI</span>}
-          {!isAgent && language && (
+          {language && (
             <span className={`chip chip--${language}`}>
               {LANGUAGE_INFO[language].code} · {LANGUAGE_INFO[language].native}
             </span>
           )}
-          {!isAgent && !language && <span className="chip chip--warn">No language</span>}
+          {!language && <span className="chip chip--warn">No language</span>}
         </div>
         <div className="participant-sub">{subtitle}</div>
       </div>
@@ -270,12 +536,10 @@ function ParticipantRow({
             <span />
           </span>
         )}
-        {!isAgent && (
-          <span className={`mic-state${micOn ? "" : " mic-state--off"}`}>
-            <IconMic off={!micOn} />
-            <span className="sr-only">{micOn ? "Microphone on" : "Microphone muted"}</span>
-          </span>
-        )}
+        <span className={`mic-state${micOn ? "" : " mic-state--off"}`}>
+          <IconMic off={!micOn} />
+          <span className="sr-only">{micOn ? "Microphone on" : "Microphone muted"}</span>
+        </span>
       </div>
     </li>
   );
@@ -287,6 +551,9 @@ function RoomContent() {
   const local = useLocalParticipant();
   const connectionState = useConnectionState();
   const status = useInterpreterStatus();
+  useTranslatedTrackRetry();
+  useOnlyTranslatedAudio();
+  const speakingByTranslation = useTranslatedSpeaking();
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
 
@@ -301,21 +568,41 @@ function RoomContent() {
       ? status.pair
       : DEFAULT_PAIR;
 
+  // The interpreter agent is a participant in the room but not a person in the
+  // meeting: it runs in the background and only its translated audio is played.
+  // It stays out of the participant list and out of the people counter.
+  //
+  // The agent cannot be hidden at the LiveKit level: a participant with the
+  // `hidden` grant is never announced to other participants, so the client
+  // never learns about its translated tracks and no audio is rendered.
+  const humans = useMemo(
+    () => participants.filter((participant) => participant.kind !== ParticipantKind.AGENT),
+    [participants],
+  );
+
   const ordered = useMemo(() => {
-    const rank = (participant: Participant) => {
-      if (participant.identity === localIdentity) return 0;
-      return participant.kind === ParticipantKind.AGENT ? 1 : 2;
-    };
-    return [...participants].sort((a, b) => {
+    const rank = (participant: Participant) => (participant.identity === localIdentity ? 0 : 1);
+    return [...humans].sort((a, b) => {
       const delta = rank(a) - rank(b);
       return delta !== 0 ? delta : displayNameOf(a).localeCompare(displayNameOf(b));
     });
-  }, [participants, localIdentity]);
+  }, [humans, localIdentity]);
 
   const others = ordered.filter((participant) => participant.identity !== localIdentity);
   const presentation = status
     ? STATUS_PRESENTATION[status.type] ?? { title: status.type, tone: "info" as StatusTone }
     : null;
+
+  // The agent publishes one translated track per source participant. A track
+  // only becomes audible once a participant whose language matches the track
+  // target subscribes to it, so a room where nobody speaks the target language
+  // stays silent even though the translation is produced.
+  const localLanguage: Language = languageOf(local.localParticipant) ?? languagesOf(pair)[0];
+  const targetLanguage = targetOf(localLanguage, pair);
+  const hasTargetLanguageListener = ordered.some(
+    (participant) =>
+      participant.identity !== localIdentity && languageOf(participant) === targetLanguage,
+  );
 
   const statusDetail =
     status?.type === "session_ready" && status.source_language && status.target_language
@@ -373,12 +660,20 @@ function RoomContent() {
               participant={participant}
               isLocal={participant.identity === localIdentity}
               pair={pair}
+              speakingByTranslation={speakingByTranslation.has(participant.identity)}
             />
           ))}
         </ul>
         {others.length === 0 && (
           <p className="hint" style={{ marginTop: "12px" }}>
             You are the only person here. Share the room name so others can join.
+          </p>
+        )}
+        {others.length > 0 && !hasTargetLanguageListener && (
+          <p className="hint" style={{ marginTop: "12px" }}>
+            Nobody in this room speaks {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} yet.
+            The translation is produced but nobody can hear it until a{" "}
+            {LANGUAGE_INFO[targetOf(localLanguage, pair)].name} speaker joins.
           </p>
         )}
       </section>
@@ -436,7 +731,8 @@ function RoomContent() {
       </section>
 
       <div className="shell-footer">
-        <span>Translated voices you hear are AI-generated.</span>
+        <span>You hear the interpretation only — raw voices are muted.</span>
+        <span>The interpreter runs in the background.</span>
         <span>Signed in as {displayNameOf(local.localParticipant)}</span>
       </div>
 

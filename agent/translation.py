@@ -12,7 +12,7 @@ from livekit.agents import NOT_GIVEN, Agent, AgentSession, inference
 from .config import Config
 from .native_compat import native_inference_available
 from .prompts import translation_instructions
-from .routing import DEFAULT_PAIR, LanguagePair, track_name_for
+from .routing import DEFAULT_PAIR, LanguagePair, track_name_for_source
 
 
 class TranslatorAgent(Agent):
@@ -34,13 +34,16 @@ class Direction:
 
 
 def direction_for(
-    source_language: str, pair: LanguagePair = DEFAULT_PAIR, config: Config | None = None
+    source_language: str,
+    pair: LanguagePair = DEFAULT_PAIR,
+    config: Config | None = None,
+    source_identity: str = "",
 ) -> Direction:
     target = pair.partner(source_language)
     return Direction(
         source_language=source_language,
         target_language=target,
-        audio_track_name=track_name_for(target),
+        audio_track_name=track_name_for_source(target, source_identity),
     )
 
 
@@ -48,9 +51,10 @@ def build_session(
     source_language: str,
     pair: LanguagePair = DEFAULT_PAIR,
     config: Config | None = None,
+    source_identity: str = "",
 ) -> tuple[AgentSession, TranslatorAgent]:
     """Create an AgentSession that hears ``source_language`` and speaks the partner."""
-    direction = direction_for(source_language, pair)
+    direction = direction_for(source_language, pair, config, source_identity)
     if config is None:  # pragma: no cover - callers always pass config
         raise ValueError("config is required")
 

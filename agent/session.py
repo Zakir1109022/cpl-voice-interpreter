@@ -3,7 +3,10 @@
 Routing invariants enforced here:
 - A session only ever hears its linked source participant (RoomIO filter).
 - Each session publishes speech translated into the *target* language under the
-  track name ``translated-<lang>``.
+  track name ``translated-<lang>-<source_identity>``. The source identity is
+  part of the name because the receiver is unsubscribed from that participant's
+  raw microphone, so the translated track is the only signal left that tells the
+  receiver who is talking.
 - The agent's translated tracks are restricted, at the SFU level, to
   participants whose selected language is the target language.
 """
@@ -13,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 from livekit import rtc
 from livekit.agents import JobContext, room_io, utils
@@ -22,8 +26,9 @@ from .routing import (
     DEFAULT_PAIR,
     LanguagePair,
     UnsupportedLanguageError,
+    source_identity_from_track_name,
     target_language_from_track_name,
-    track_name_for,
+    track_name_for_source,
     validate_language,
 )
 from .translation import build_session
@@ -32,6 +37,11 @@ logger = logging.getLogger("interpreter")
 
 STATUS_TOPIC = "interpreter-status"
 _MAX_STATUS_MESSAGE = 400
+
+# How long to watch a published translated track for a subscriber before
+# reporting that the translation is produced but never becomes audible.
+_AUDIO_OUTPUT_WATCH_SECONDS = 30.0
+_AUDIO_OUTPUT_POLL_SECONDS = 5.0
 
 
 def safe_error_message(exc: object, secret_values: tuple[str, ...] = ()) -> str:
@@ -47,6 +57,13 @@ def safe_error_message(exc: object, secret_values: tuple[str, ...] = ()) -> str:
     return text[:_MAX_STATUS_MESSAGE]
 
 
+def _grants_by_identity(
+    permissions: list[rtc.ParticipantTrackPermission],
+) -> dict[str, list[str]]:
+    """Map participant identity to the track sids it may subscribe to."""
+    return {p.participant_identity: list(p.allowed_track_sids) for p in permissions}
+
+
 class InterpreterManager:
     """Owns per-participant translation sessions for one room."""
 
@@ -57,6 +74,9 @@ class InterpreterManager:
         self._sessions: dict[str, object] = {}
         self._tasks: set[asyncio.Task[object]] = set()
         self._translated_tracks: dict[str, str] = {}  # track sid -> target language
+        self._track_sources: dict[str, str] = {}  # track sid -> source participant identity
+        self._published_track_names: set[str] = set()
+        self._subscribed_tracks: set[str] = set()
         self._closed = False
 
     # ---------------------------------------------------------------- lifecycle
@@ -93,6 +113,11 @@ class InterpreterManager:
             return
         if participant.attributes.get("lk.publish_on_behalf"):
             return
+        # The permission list is allow-list semantics: a participant that is not
+        # in it is denied every translated track. A participant joining after the
+        # agent already published its tracks would otherwise stay denied until
+        # their own session publishes one, so grant them right away.
+        self._recompute_permissions()
         self._spawn(self._ensure_session(participant.identity))
 
     def on_participant_disconnected(self, participant: rtc.Participant) -> None:
@@ -110,6 +135,11 @@ class InterpreterManager:
     ) -> None:
         if "language" not in changed_attributes:
             return
+        # The grant a participant holds depends on their language, so the
+        # permission list has to be rebuilt as soon as that language changes.
+        # Without this the old grant stays in place and the participant never
+        # receives the track they are now entitled to.
+        self._recompute_permissions()
         existing = self._sessions.pop(participant.identity, None)
         if existing is not None:
             logger.info(
@@ -127,9 +157,17 @@ class InterpreterManager:
         if target is None:
             return
         self._translated_tracks[publication.sid] = target
+        self._published_track_names.add(publication.name)
+        # Remember which source participant this translation came from. The
+        # receiver does not hear that participant's own audio, so it has no
+        # other way to tell who is talking.
+        source = source_identity_from_track_name(publication.name)
+        if source is not None:
+            self._track_sources[publication.sid] = source
         self._recompute_permissions()
 
     def on_local_track_unpublished(self, publication: rtc.LocalTrackPublication) -> None:
+        self._track_sources.pop(publication.sid, None)
         if self._translated_tracks.pop(publication.sid, None) is not None:
             self._recompute_permissions()
 
@@ -174,15 +212,18 @@ class InterpreterManager:
             close_on_disconnect=False,
             delete_room_on_close=False,
             audio_output=room_io.AudioOutputOptions(
-                track_name=track_name_for(target),
+                track_name=track_name_for_source(target, identity),
             ),
         )
 
         session = None
         try:
-            session, agent = build_session(source_language, self._pair, self._config)
+            session, agent = build_session(
+                source_language, self._pair, self._config, source_identity=identity
+            )
             session.on("error", lambda ev, ident=identity: self._on_session_error(ident, ev))
             await session.start(agent=agent, room=self._ctx.room, room_options=room_options)
+            self._spawn(self._watch_audio_output(identity, target))
         except Exception as exc:  # noqa: BLE001 - contain any startup failure per participant
             logger.error("failed to start session for %s: %s", identity, exc, exc_info=True)
             await self._send_status(
@@ -196,6 +237,10 @@ class InterpreterManager:
             )
             if session is not None:
                 await self._close_session(session, drain=False)
+            # The session never published a track, so the permission list was
+            # never rebuilt for it. Recompute anyway: this participant may
+            # still be entitled to the tracks of the other participants.
+            self._recompute_permissions()
             return
 
         self._sessions[identity] = session
@@ -216,6 +261,101 @@ class InterpreterManager:
             target,
             self._pair.code,
         )
+
+    async def _watch_audio_output(self, identity: str, target: str) -> None:
+        """Report and unstick a translated track that nobody subscribes to.
+
+        The audio output only pushes frames into the published track once a
+        participant has subscribed to it. When the intended receiver is denied
+        the track by the subscription permissions, the translation is produced
+        but never becomes audible -- the session looks healthy in the log while
+        the participant hears nothing. This watch re-applies the permissions
+        and reports the stall so it is visible instead of silent.
+
+        Two different situations produce the same silence and must be told
+        apart: nobody in the room is entitled to the track (the speaker is
+        alone, or every other participant speaks the same language), or a
+        participant is entitled but their client failed to subscribe.
+        """
+        track_name = track_name_for_source(target, identity)
+        subscribed = asyncio.Event()
+        self._subscribed_tracks.add(track_name)
+        room = self._ctx.room
+
+        def on_subscribed(track: object) -> None:
+            name = getattr(track, "name", None)
+            if name == track_name:
+                subscribed.set()
+
+        room.on("local_track_subscribed", on_subscribed)
+        try:
+            deadline = time.monotonic() + _AUDIO_OUTPUT_WATCH_SECONDS
+            while not self._closed and time.monotonic() < deadline:
+                await asyncio.sleep(_AUDIO_OUTPUT_POLL_SECONDS)
+                if subscribed.is_set():
+                    return  # somebody is listening
+                if track_name not in self._published_track_names:
+                    return  # the track is not up yet; nothing to watch
+                # Nobody yet. Re-apply the permissions: the receiver may have
+                # been denied before the grant was in place.
+                self._recompute_permissions()
+        finally:
+            room.off("local_track_subscribed", on_subscribed)
+            self._subscribed_tracks.discard(track_name)
+
+        if self._closed or subscribed.is_set():
+            return
+
+        entitled = self._entitled_identities(target)
+        if not entitled:
+            logger.warning(
+                "translated track %s for %s has no subscriber, and no participant in the "
+                "room is entitled to it (target language %s). The translation is produced "
+                "but nobody can hear it until a participant speaking %s joins.",
+                track_name,
+                identity,
+                target,
+                target,
+            )
+            message = (
+                f"The translation is produced but no participant is listening: nobody in "
+                f"the room speaks {target}. A participant speaking {target} needs to join "
+                f"before the translation can be heard."
+            )
+        else:
+            logger.warning(
+                "translated track %s for %s has no subscriber although %s are entitled to "
+                "it. Their client failed to subscribe; check the browser console for "
+                "'trackSubscriptionFailed'.",
+                track_name,
+                identity,
+                ", ".join(sorted(entitled)),
+            )
+            message = (
+                "The translation is produced but the audio is not reaching the other "
+                "participants. Their browser failed to subscribe to the translated track."
+            )
+
+        await self._send_status(
+            identity,
+            {
+                "type": "audio_not_audible",
+                "message": message,
+                "target_language": target,
+            },
+        )
+
+    def _entitled_identities(self, target: str) -> set[str]:
+        """Participants whose language matches the track target."""
+        entitled: set[str] = set()
+        for identity, participant in self._ctx.room.remote_participants.items():
+            try:
+                their_language = validate_language(participant.attributes.get("language"))
+            except UnsupportedLanguageError:
+                continue
+            if their_language == target:
+                entitled.add(identity)
+        return entitled
 
     async def _close_session(self, session: object, *, drain: bool) -> None:
         try:
@@ -252,12 +392,22 @@ class InterpreterManager:
     # ------------------------------------------------------------- routing/SFU
 
     def _recompute_permissions(self) -> None:
-        """Restrict every translated track to participants of its target language."""
+        """Restrict every translated track to participants of its target language.
+
+        LiveKit evaluates this list with allow-list semantics: with
+        ``allow_all_participants=False`` a participant that is *absent* from the
+        list is denied every track this participant publishes. A participant
+        whose ``language`` attribute is missing or invalid is therefore denied
+        all translations until the attribute becomes readable; the grant is
+        applied by ``on_attributes_changed`` as soon as it does.
+        """
         permissions: list[rtc.ParticipantTrackPermission] = []
+        denied_without_language: list[str] = []
         for identity, participant in self._ctx.room.remote_participants.items():
             try:
                 their_language = validate_language(participant.attributes.get("language"))
             except UnsupportedLanguageError:
+                denied_without_language.append(identity)
                 continue
             allowed_sids = [
                 sid
@@ -278,6 +428,23 @@ class InterpreterManager:
             )
         except Exception:  # noqa: BLE001 - permissions are best-effort, never fatal
             logger.warning("failed to update track subscription permissions", exc_info=True)
+            return
+
+        if denied_without_language:
+            logger.warning(
+                "no language attribute for %s; they are denied every translated track "
+                "until the attribute arrives",
+                ", ".join(sorted(denied_without_language)),
+            )
+        # Log the granted mapping: when a participant hears no voice but the
+        # translation was produced, this line shows whether their track was
+        # actually permitted.
+        granted = _grants_by_identity(permissions)
+        logger.info(
+            "translated track permissions: %d track(s), grants=%s",
+            len(self._translated_tracks),
+            {identity: len(sids) for identity, sids in granted.items()} or "{}",
+        )
 
     # ------------------------------------------------------------------ status
 

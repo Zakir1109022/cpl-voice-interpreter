@@ -189,7 +189,14 @@ class SegmentWorker:
             )
             return
         text = translation.strip()
-        self._last_playout = self._speak(text)
+        try:
+            self._last_playout = self._speak(text)
+        except Exception as exc:  # noqa: BLE001 - a closed session must not kill the worker
+            logger.warning(
+                "segment %d of %s not spoken: %s", item.index, self._identity, type(exc).__name__
+            )
+            self._on_error(exc)
+            return
         self._context.append((item.text, text))
         logger.debug("segment %d of %s: %r -> %r", item.index, self._identity, item.text, text)
         logger.info(

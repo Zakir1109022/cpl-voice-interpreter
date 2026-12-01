@@ -91,17 +91,34 @@ def test_only_final_transcripts_reach_worker() -> None:
     assert worker.finals == ["hello world."]
 
 
-def test_user_turn_buffer_cleared_after_each_final() -> None:
-    # In manual turn mode the session accumulates every final transcript in its
-    # user-turn buffer until a commit that never comes; clear it so a long
-    # meeting does not grow it without bound.
+def test_finals_never_reset_the_stt_stream() -> None:
+    # session.clear_user_turn() tears down and reopens the STT stream
+    # (AudioRecognition._clear_user_turn -> _update_stt(None); _update_stt(stt)),
+    # dropping speech Deepgram has not finalised yet. It must never run per final.
     session = FakeSession()
     pipeline = InterpreterPipeline(session=session, agent=None, worker=FakeWorker())  # type: ignore[arg-type]
     pipeline.attach()
     session.emit("user_input_transcribed", FakeEvent("one.", is_final=True))
-    session.emit("user_input_transcribed", FakeEvent("tw", is_final=False))
     session.emit("user_input_transcribed", FakeEvent("two.", is_final=True))
-    assert session.cleared == 2
+    assert session.cleared == 0
+
+
+async def test_session_has_no_aec_warmup(monkeypatch) -> None:  # noqa: ANN001
+    # The speaker never hears their own translation (SFU permissions), so there
+    # is no echo to cancel; the default 3 s warmup would replace the speaker's
+    # audio with silence while their first translation plays.
+    from agent.routing import parse_pair
+    from agent.translation import build_pipeline
+
+    for name, value in (
+        ("LIVEKIT_URL", "wss://example.livekit.cloud"),
+        ("LIVEKIT_API_KEY", "key"),
+        ("LIVEKIT_API_SECRET", "secret-secret-secret-secret-secret"),
+    ):
+        monkeypatch.setenv(name, value)
+    pipeline = build_pipeline("bn", parse_pair("bn-en"), cfg(), "alice", on_error=print)
+    assert pipeline.session.options.aec_warmup_duration is None
+    assert pipeline.session._aec_warmup_duration_explicit is True
 
 
 class FakeStream:

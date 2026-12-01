@@ -263,3 +263,21 @@ async def test_no_transcript_text_logged_at_info(caplog: pytest.LogCaptureFixtur
     assert info, "expected a per-segment INFO line"
     assert not any("segment here" in m for m in info)
     await worker.aclose()
+
+
+async def test_speak_failure_reports_and_continues() -> None:
+    class FlakySpeaker(Speaker):
+        def __call__(self, text: str) -> FakePlayout:
+            if text == f"T:{S1}":
+                raise RuntimeError("AgentSession isn't running")
+            return super().__call__(text)
+
+    speaker = FlakySpeaker()
+    errors: list[Exception] = []
+    worker = make_worker(echo, speaker, errors)
+    worker.on_final_transcript(S1)
+    worker.on_final_transcript(S2)
+    assert await settle(worker) == 0
+    assert speaker.spoken == [f"T:{S2}"]
+    assert len(errors) == 1
+    await worker.aclose()

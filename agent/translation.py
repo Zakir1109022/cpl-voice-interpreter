@@ -9,8 +9,8 @@ name (TTS + RoomIO). Its conversational loop is switched off:
   ``StopResponse`` from ``on_user_turn_completed`` because manual mode also
   skips VAD/turn-detector inference (no native model needed, which removes
   the old no-AVX2 fallback path) and skips the barge-in hook that fires on
-  every final transcript. The cost is that the session's user-turn buffer
-  keeps appending finals, so it is cleared after each one.
+  every final transcript. The session's user-turn transcript buffer keeps
+  appending finals; it is deliberately not cleared (see ``_on_transcribed``).
 - Interruptions are disabled and ``discard_audio_if_uninterruptible`` is
   False, so the speaker talking over their own translation neither cuts the
   translation off nor throws away the speaker's audio.
@@ -121,9 +121,10 @@ class InterpreterPipeline:
         if not ev.is_final:
             return
         self.worker.on_final_transcript(ev.transcript)
-        # Manual turn mode appends every final to the session's user-turn
-        # buffer and never commits it; clear it so it stays bounded.
-        self.session.clear_user_turn()
+        # Never call session.clear_user_turn() here: it tears down and reopens
+        # the STT stream, dropping speech not yet finalised. The session's
+        # user-turn transcript buffer grows by one string per final instead,
+        # which stays small even over a long meeting.
 
     async def drain(self, timeout_s: float) -> int:
         return await self.worker.drain(timeout_s)
@@ -160,6 +161,10 @@ def build_pipeline(
         ),
         vad=None,  # manual turns need no VAD
         turn_handling=turn_handling_options(),
+        # No echo to cancel: SFU permissions keep the speaker from hearing
+        # their own translation. The default warmup would silence the
+        # speaker's audio to STT while their first translation plays.
+        aec_warmup_duration=None,
     )
     agent = TranslatorAgent(
         source_language=direction.source_language,

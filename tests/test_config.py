@@ -129,3 +129,46 @@ class TestValuesAndDefaults:
             assert API_KEY not in text
         else:  # pragma: no cover
             raise AssertionError("expected ConfigError")
+
+
+class TestSegmentationSettings:
+    def test_segment_defaults(self) -> None:
+        cfg = load_config(base_env())
+        assert cfg.segment_idle_ms == 600
+        assert cfg.segment_max_chars == 200
+        assert cfg.context_segments == 3
+        assert cfg.drain_timeout_s == 15.0
+        assert cfg.stt_endpointing_ms is None
+
+    def test_segment_overrides(self) -> None:
+        cfg = load_config(
+            base_env(
+                SEGMENT_IDLE_MS="800",
+                SEGMENT_MAX_CHARS="150",
+                CONTEXT_SEGMENTS="2",
+                DRAIN_TIMEOUT_S="20",
+                STT_ENDPOINTING_MS="300",
+            )
+        )
+        assert (
+            cfg.segment_idle_ms,
+            cfg.segment_max_chars,
+            cfg.context_segments,
+            cfg.drain_timeout_s,
+            cfg.stt_endpointing_ms,
+        ) == (800, 150, 2, 20.0, 300)
+
+    @pytest.mark.parametrize(
+        "var",
+        [
+            "SEGMENT_IDLE_MS",
+            "SEGMENT_MAX_CHARS",
+            "CONTEXT_SEGMENTS",
+            "DRAIN_TIMEOUT_S",
+            "STT_ENDPOINTING_MS",
+        ],
+    )
+    @pytest.mark.parametrize("bad", ["0", "-5", "abc"])
+    def test_segment_vars_must_be_positive(self, var: str, bad: str) -> None:
+        with pytest.raises(ConfigError, match=var):
+            load_config(base_env(**{var: bad}))

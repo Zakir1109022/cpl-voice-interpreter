@@ -11,6 +11,7 @@ nobody heard it" is decided, so the rules below are pinned down here.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from livekit import rtc
@@ -92,6 +93,14 @@ def grants(manager: InterpreterManager) -> dict[str, list[str]]:
     return mapping
 
 
+async def cancel_spawned(manager: InterpreterManager) -> None:
+    """Cancel the session-start tasks a handler spawned; these tests only check grants."""
+    tasks = list(manager._tasks)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 class TestPermissionGrants:
     def test_participant_is_granted_the_track_of_their_own_language(self) -> None:
         manager = make_manager()
@@ -118,7 +127,7 @@ class TestPermissionGrants:
         assert "late" not in mapping
         assert mapping["alice"] == []
 
-    def test_language_change_reapplies_the_permissions(self) -> None:
+    async def test_language_change_reapplies_the_permissions(self) -> None:
         """A late language attribute must grant the track the participant is due."""
         manager = make_manager()
         participant = manager._ctx.room.add("bob", None)
@@ -132,8 +141,9 @@ class TestPermissionGrants:
         manager.on_attributes_changed({"language": "en"}, participant)  # type: ignore[arg-type]
 
         assert grants(manager)["bob"] == ["TR_bn"]
+        await cancel_spawned(manager)
 
-    def test_joining_participant_is_granted_the_tracks_already_published(self) -> None:
+    async def test_joining_participant_is_granted_the_tracks_already_published(self) -> None:
         """A participant that joins after the agent published its tracks is granted."""
         manager = make_manager()
         manager._ctx.room.add("alice", "bn")
@@ -144,6 +154,7 @@ class TestPermissionGrants:
         manager.on_participant_connected(bob)  # type: ignore[arg-type]
 
         assert grants(manager)["bob"] == ["TR_bn"]
+        await cancel_spawned(manager)
 
     def test_leaving_participant_is_removed_from_the_grants(self) -> None:
         manager = make_manager()

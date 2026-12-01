@@ -31,7 +31,7 @@ from .routing import (
     track_name_for_source,
     validate_language,
 )
-from .translation import build_session
+from .translation import InterpreterPipeline, build_pipeline
 
 logger = logging.getLogger("interpreter")
 
@@ -219,13 +219,22 @@ class InterpreterManager:
             ),
         )
 
-        session = None
+        pipeline: InterpreterPipeline | None = None
         try:
-            session, agent = build_session(
-                source_language, self._pair, self._config, source_identity=identity
+            pipeline = build_pipeline(
+                source_language,
+                self._pair,
+                self._config,
+                identity,
+                on_error=lambda exc, ident=identity: self._on_session_error(ident, exc),
             )
-            session.on("error", lambda ev, ident=identity: self._on_session_error(ident, ev))
-            await session.start(agent=agent, room=self._ctx.room, room_options=room_options)
+            pipeline.session.on(
+                "error", lambda ev, ident=identity: self._on_session_error(ident, ev)
+            )
+            await pipeline.session.start(
+                agent=pipeline.agent, room=self._ctx.room, room_options=room_options
+            )
+            pipeline.attach()
             self._spawn(self._watch_audio_output(identity, target))
         except Exception as exc:  # noqa: BLE001 - contain any startup failure per participant
             logger.error("failed to start session for %s: %s", identity, exc, exc_info=True)
@@ -238,15 +247,15 @@ class InterpreterManager:
                     ),
                 },
             )
-            if session is not None:
-                await self._close_session(session, drain=False)
+            if pipeline is not None:
+                await self._close_session(pipeline, drain=False)
             # The session never published a track, so the permission list was
             # never rebuilt for it. Recompute anyway: this participant may
             # still be entitled to the tracks of the other participants.
             self._recompute_permissions()
             return
 
-        self._sessions[identity] = session
+        self._sessions[identity] = pipeline
         self._recompute_permissions()
         await self._send_status(
             identity,

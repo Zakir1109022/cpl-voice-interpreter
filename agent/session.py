@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import time
+from typing import Literal
 
 from livekit import rtc
 from livekit.agents import JobContext, room_io, utils
@@ -71,7 +72,7 @@ class InterpreterManager:
         self._ctx = ctx
         self._config = config
         self._pair = pair
-        self._sessions: dict[str, object] = {}
+        self._sessions: dict[str, InterpreterPipeline] = {}
         self._tasks: set[asyncio.Task[object]] = set()
         self._translated_tracks: dict[str, str] = {}  # track sid -> target language
         self._track_sources: dict[str, str] = {}  # track sid -> source participant identity
@@ -101,10 +102,13 @@ class InterpreterManager:
         await utils.aio.cancel_and_wait(*self._tasks)
         self._tasks.clear()
 
+        # Drain every speaker's backlog at once so the room-wide cap is
+        # drain_timeout_s overall, not per session.
         sessions = list(self._sessions.values())
         self._sessions.clear()
-        for session in sessions:
-            await self._close_session(session, drain=True)
+        await asyncio.gather(
+            *(self._close_session(pipeline, mode="drain") for pipeline in sessions)
+        )
 
     # ------------------------------------------------------------------ events
 
@@ -127,7 +131,8 @@ class InterpreterManager:
                 "closing translation session for departed participant %s",
                 participant.identity,
             )
-            self._spawn(self._close_session(session, drain=False))
+            # The listeners still hear the speaker's last sentences.
+            self._spawn(self._close_session(session, mode="drain"))
         self._recompute_permissions()
 
     def on_attributes_changed(
@@ -145,7 +150,8 @@ class InterpreterManager:
             logger.info(
                 "language changed for %s; restarting translation session", participant.identity
             )
-            self._spawn(self._close_session(existing, drain=False))
+            # The old-language backlog is stale after a deliberate switch.
+            self._spawn(self._close_session(existing, mode="discard"))
         self._spawn(self._ensure_session(participant.identity))
 
     def on_local_track_published(
@@ -248,7 +254,7 @@ class InterpreterManager:
                 },
             )
             if pipeline is not None:
-                await self._close_session(pipeline, drain=False)
+                await self._close_session(pipeline, mode="discard")
             # The session never published a track, so the permission list was
             # never rebuilt for it. Recompute anyway: this participant may
             # still be entitled to the tracks of the other participants.
@@ -369,16 +375,19 @@ class InterpreterManager:
                 entitled.add(identity)
         return entitled
 
-    async def _close_session(self, session: object, *, drain: bool) -> None:
+    async def _close_session(
+        self, pipeline: InterpreterPipeline, *, mode: Literal["drain", "discard"]
+    ) -> None:
+        """Close one speaker's pipeline; ``drain`` speaks the backlog first (capped)."""
         try:
-            if drain:
-                await asyncio.wait_for(session.drain(), timeout=10)  # type: ignore[attr-defined]
-        except (asyncio.TimeoutError, TimeoutError):
-            logger.warning("session drain timed out; closing immediately")
+            if mode == "drain":
+                await pipeline.drain(self._config.drain_timeout_s)
+            else:
+                await pipeline.discard()
         except Exception:  # noqa: BLE001 - teardown must not raise
-            logger.warning("session drain failed", exc_info=True)
+            logger.warning("translation backlog %s failed", mode, exc_info=True)
         try:
-            await session.aclose()  # type: ignore[attr-defined]
+            await pipeline.aclose()
         except Exception:  # noqa: BLE001
             logger.warning("session close failed", exc_info=True)
 

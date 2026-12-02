@@ -44,6 +44,22 @@ export function pickStageShare(
 }
 
 /**
+ * Whether the local Share button is locked.
+ *
+ * One share at a time: while someone else's share owns the stage, the button is
+ * locked so a second share cannot push it off. A local participant who is
+ * already sharing (they lost a simultaneous start) can always stop.
+ */
+export function isShareLocked(
+  stageSharerIdentity: string | null,
+  localIdentity: string,
+  localSharing: boolean,
+): boolean {
+  if (localSharing) return false;
+  return stageSharerIdentity !== null && stageSharerIdentity !== localIdentity;
+}
+
+/**
  * Whether a remote audio publication is a raw voice the receiver must not hear.
  *
  * Microphones are muted so a participant hears only the interpretation. The

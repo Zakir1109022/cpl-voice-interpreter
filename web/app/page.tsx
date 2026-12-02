@@ -24,12 +24,15 @@ import {
   SCREEN_SHARE_CAPTURE,
   SCREEN_SHARE_PUBLISH,
   TRANSLATED_TRACK_PREFIX,
+  isShareLocked,
+  pickStageShare,
   screenShareErrorMessage,
   shouldMuteRawAudio,
 } from "./screen-share";
 
 // The shape `useTracks` returns for a concrete (non-placeholder) source.
 type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[number];
+type ScreenShareTrackReference = ReturnType<typeof useTracks<[Track.Source.ScreenShare]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
 
@@ -552,6 +555,73 @@ function useCameraTracks(): CameraTrackReference[] {
   );
 }
 
+/**
+ * The screen share that owns the stage, or null when nobody shares.
+ *
+ * The share on stage keeps it for as long as it is live (`pickStageShare`), so
+ * a second share started at the same moment never flips the stage. The agent is
+ * filtered out like it is for cameras.
+ */
+function useStageShare(): ScreenShareTrackReference | null {
+  const tracks = useTracks([Track.Source.ScreenShare], { onlySubscribed: true });
+  const lastSid = useRef<string | null>(null);
+  const humans = tracks.filter(
+    (track) => track.participant.kind !== ParticipantKind.AGENT && track.publication.trackSid,
+  );
+  const pickedSid = pickStageShare(
+    humans.map((track) => ({
+      identity: track.participant.identity,
+      trackSid: track.publication.trackSid,
+    })),
+    lastSid.current,
+  );
+
+  useEffect(() => {
+    lastSid.current = pickedSid;
+  }, [pickedSid]);
+
+  return humans.find((track) => track.publication.trackSid === pickedSid) ?? null;
+}
+
+function ScreenShareStage({
+  trackRef,
+  cameraTracks,
+  localIdentity,
+  speakingByTranslation,
+}: {
+  trackRef: ScreenShareTrackReference;
+  cameraTracks: CameraTrackReference[];
+  localIdentity: string;
+  speakingByTranslation: Set<string>;
+}) {
+  const isLocal = trackRef.participant.identity === localIdentity;
+  const label = isLocal ? "You are sharing" : `${displayNameOf(trackRef.participant)} is sharing`;
+  return (
+    <div className="stage-share-layout">
+      <figure className="stage-share">
+        {/* `contain`, not `cover`: a cropped slide hides text. */}
+        <VideoTrack trackRef={trackRef} className="stage-share-media" />
+        <figcaption className="stage-share-label">
+          <IconScreen size={14} />
+          {label}
+        </figcaption>
+      </figure>
+      {cameraTracks.length > 0 && (
+        <div className="stage-strip" aria-label="Cameras">
+          {cameraTracks.map((cameraRef) => (
+            <VideoTile
+              key={cameraRef.participant.identity}
+              trackRef={cameraRef}
+              localIdentity={localIdentity}
+              speaking={speakingByTranslation.has(cameraRef.participant.identity)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function VideoTile({
   trackRef,
   localIdentity,
@@ -689,6 +759,7 @@ function RoomContent() {
   useOnlyTranslatedAudio();
   const speakingByTranslation = useTranslatedSpeaking();
   const cameraTracks = useCameraTracks();
+  const stageShare = useStageShare();
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [cameraBusy, setCameraBusy] = useState(false);
@@ -700,6 +771,17 @@ function RoomContent() {
   const micOn = local.isMicrophoneEnabled;
   const cameraOn = local.isCameraEnabled;
   const screenShareOn = local.isScreenShareEnabled;
+  const otherSharer =
+    stageShare && stageShare.participant.identity !== localIdentity
+      ? stageShare.participant
+      : null;
+  const dockHint = otherSharer
+    ? `${displayNameOf(otherSharer)} is sharing their screen`
+    : screenShareOn
+      ? "You are sharing your screen."
+      : micOn
+        ? "Your voice is being interpreted for the room."
+        : "You are muted. Unmute to speak and be interpreted.";
   const connection = connectionPresentation(connectionState);
 
   const localPair = local.localParticipant.attributes?.pair;
@@ -854,7 +936,14 @@ function RoomContent() {
 
       <div className="console-body">
         <section className="stage" aria-label="Meeting stage">
-          {cameraTracks.length > 0 ? (
+          {stageShare ? (
+            <ScreenShareStage
+              trackRef={stageShare}
+              cameraTracks={cameraTracks}
+              localIdentity={localIdentity}
+              speakingByTranslation={speakingByTranslation}
+            />
+          ) : cameraTracks.length > 0 ? (
             <div className="stage-grid">
               {cameraTracks.map((trackRef) => (
                 <VideoTile
@@ -914,7 +1003,15 @@ function RoomContent() {
                 type="button"
                 className={`dock-btn${screenShareOn ? " dock-btn--live" : ""}`}
                 onClick={toggleScreenShare}
-                disabled={screenShareBusy || connectionState !== ConnectionState.Connected}
+                disabled={
+                  screenShareBusy ||
+                  isShareLocked(
+                    stageShare?.participant.identity ?? null,
+                    localIdentity,
+                    screenShareOn,
+                  ) ||
+                  connectionState !== ConnectionState.Connected
+                }
                 aria-pressed={screenShareOn}
                 title={screenShareOn ? "Stop sharing your screen" : "Share your screen"}
               >
@@ -926,11 +1023,7 @@ function RoomContent() {
                 </span>
               </button>
             </div>
-            <p className="dock-hint">
-              {micOn
-                ? "Your voice is being interpreted for the room."
-                : "You are muted. Unmute to speak and be interpreted."}
-            </p>
+            <p className="dock-hint">{dockHint}</p>
           </div>
 
           {(micError || cameraError || screenShareError) && (

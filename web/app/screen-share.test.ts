@@ -3,6 +3,7 @@ import { Track } from "livekit-client";
 import {
   SCREEN_SHARE_CAPTURE,
   SCREEN_SHARE_PUBLISH,
+  isShareLocked,
   pickStageShare,
   screenShareErrorMessage,
   shouldMuteRawAudio,
@@ -111,5 +112,23 @@ describe("quality options", () => {
     expect(SCREEN_SHARE_PUBLISH.screenShareSimulcastLayers?.map((preset) => preset.height)).toEqual(
       [360, 720],
     );
+  });
+});
+
+describe("isShareLocked", () => {
+  it("is unlocked when nobody shares", () => {
+    expect(isShareLocked(null, "me", false)).toBe(false);
+  });
+
+  it("locks while someone else's share owns the stage", () => {
+    expect(isShareLocked("alice", "me", false)).toBe(true);
+  });
+
+  it("stays unlocked for the sharer on stage", () => {
+    expect(isShareLocked("me", "me", true)).toBe(false);
+  });
+
+  it("lets a sharer who lost the stage stop their own share", () => {
+    expect(isShareLocked("alice", "me", true)).toBe(false);
   });
 });

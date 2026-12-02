@@ -13,8 +13,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    // Browser extensions (Grammarly, ColorZilla, dark-mode tools) inject
+    // attributes on <html>/<body> before hydration. Suppress only that
+    // one-level attribute mismatch; children are still checked.
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

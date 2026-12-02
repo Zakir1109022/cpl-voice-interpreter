@@ -11,21 +11,22 @@ Video is optional: a participant can turn their webcam on, and the camera feeds 
 The room page is a three-part console:
 
 - **Top bar** — the product mark, the active language pair, the room name and the connection state.
-- **Stage** (left, fills the width) — the camera grid. While nobody has a camera on, it shows a short "No video yet" placeholder instead. Below the grid sits the **control dock**: a microphone button and a camera button, side by side, with the active one highlighted in green and a one-line hint about the microphone state.
+- **Stage** (left, fills the width) — the camera grid. While nobody has a camera on, it shows a short "No video yet" placeholder instead. Below the grid sits the **control dock**: a microphone button, a camera button and a screen share button, side by side, with the active one highlighted in green and a one-line hint about the microphone state.
 - **Roster rail** (right, 340 px) — the participant list, each row with an avatar, the participant's name, their language chip, what they hear, and their microphone state. The rail carries the interpreter's guarantees ("You hear the interpretation and shared screen audio — raw voices are muted") and the signed-in identity at the bottom. It collapses below the stage on narrow screens.
 
 A participant's avatar and their video tile both pulse while their interpretation is playing. The dock buttons are the only controls that publish media; everything else in the room is read-only.
 
 ### The control dock
 
-Both media controls live in one dock under the stage, so the microphone and the camera are always found in the same place and never look like separate features:
+All media controls live in one dock under the stage, so the microphone, the camera and the screen share are always found in the same place and never look like separate features:
 
 | Button | Labels | Call |
 |---|---|---|
 | Microphone | `Unmute` / `Mute` | `LocalParticipant.setMicrophoneEnabled(!micOn)` |
 | Camera | `Start video` / `Stop video` | `LocalParticipant.setCameraEnabled(!cameraOn)` |
+| Screen | `Share screen` / `Stop sharing` | `LocalParticipant.setScreenShareEnabled(!screenShareOn, SCREEN_SHARE_CAPTURE, SCREEN_SHARE_PUBLISH)` |
 
-The active button is highlighted green (`.dock-btn--live`). A hint line under the pair states the microphone state in words. Both buttons are disabled until the room is connected, show `Please wait…` while the call is in flight, and surface a `NotAllowedError` as a permission message next to the dock instead of an unhandled rejection.
+The active button is highlighted green (`.dock-btn--live`). A hint line under the buttons states the microphone state in words. All buttons are disabled until the room is connected, show `Please wait…` while the call is in flight, and surface a `NotAllowedError` as a permission message next to the dock instead of an unhandled rejection. The screen share button is the exception for that last rule: Chrome reports a cancelled share picker as `NotAllowedError` too, so it stays silent unless the operating system blocked the capture (`screenShareErrorMessage` in `web/app/screen-share.ts`).
 
 The camera is off by default, so an audio-only meeting shows the "No video yet" placeholder rather than an empty frame — the layout still reads as a conversation.
 
@@ -199,6 +200,19 @@ Camera is a plain LiveKit camera track — no server-side work is involved:
 - the agent's SFU permission list is built from the tracks **the agent itself** publishes (`agent/session.py`, `_recompute_permissions`), so it never restricts the participants' camera tracks;
 - the client collects the camera tracks with `useTracks([Track.Source.Camera], { onlySubscribed: true })` and filters out the interpreter agent (`useCameraTracks` in `web/app/page.tsx`);
 - the camera is turned on with `LocalParticipant.setCameraEnabled()` — the same call shape as the microphone toggle, driven by the dock button in `web/app/page.tsx`.
+
+### Screen share quality
+
+Screen share is published for sharp text first, smooth motion second (`web/app/screen-share.ts`):
+
+| Setting | Value | Why |
+|---|---|---|
+| Capture | up to 1920×1080 at 15 fps, `contentHint: "detail"`, `audio: true` | text stays crisp; shared tab audio is captured |
+| Top layer | `maxBitrate: 3_500_000`, `maxFramerate: 15` | full quality for viewers on good connections |
+| Simulcast layers | `ScreenSharePresets.h360fps15`, `ScreenSharePresets.h720fps15` | a viewer on a weak connection drops to a softer picture instead of freezing |
+| Room | `adaptiveStream: true`, `dynacast: true` | each viewer receives the layer their connection and tile size can take; unwatched layers stop |
+
+The sharer uploads all three layers, so a weak uplink degrades the share for everyone. Safari has limited support for capturing screen audio; the picture still works.
 
 Each camera track becomes a tile in the stage grid. The tile carries the participant's display name, a `You` chip for the local participant, and a microphone badge that reads green while their microphone is on and red while it is muted. A tile whose participant is speaking gets `.video-tile--speaking`, the same teal glow the roster row uses.
 

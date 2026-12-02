@@ -14,13 +14,28 @@ import {
   VideoTrack,
 } from "@livekit/components-react";
 import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from "livekit-client";
-import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
-import { TRANSLATED_TRACK_PREFIX, shouldMuteRawAudio } from "./screen-share";
+import type {
+  Participant,
+  RemoteParticipant,
+  RemoteTrackPublication,
+  RoomOptions,
+} from "livekit-client";
+import {
+  SCREEN_SHARE_CAPTURE,
+  SCREEN_SHARE_PUBLISH,
+  TRANSLATED_TRACK_PREFIX,
+  screenShareErrorMessage,
+  shouldMuteRawAudio,
+} from "./screen-share";
 
 // The shape `useTracks` returns for a concrete (non-placeholder) source.
 type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
+
+// Adaptive stream + dynacast let each viewer receive the simulcast layer its
+// connection and tile size can take, and stop layers nobody watches.
+const ROOM_OPTIONS: RoomOptions = { adaptiveStream: true, dynacast: true };
 
 // How often the translated tracks are sampled for their audio level.
 const SPEAKING_POLL_MS = 250;
@@ -179,6 +194,30 @@ function IconCamera({ off = false, size = 16 }: { off?: boolean; size?: number }
           strokeLinecap="round"
         />
       )}
+    </svg>
+  );
+}
+
+function IconScreen({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="2.5"
+        y="4"
+        width="19"
+        height="13"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path d="M8.5 20.5h7M12 17v3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path
+        d="M12 13.5V8m0 0-2.4 2.4M12 8l2.4 2.4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -654,10 +693,13 @@ function RoomContent() {
   const [micError, setMicError] = useState<string | null>(null);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [screenShareBusy, setScreenShareBusy] = useState(false);
+  const [screenShareError, setScreenShareError] = useState<string | null>(null);
 
   const localIdentity = local.localParticipant.identity;
   const micOn = local.isMicrophoneEnabled;
   const cameraOn = local.isCameraEnabled;
+  const screenShareOn = local.isScreenShareEnabled;
   const connection = connectionPresentation(connectionState);
 
   const localPair = local.localParticipant.attributes?.pair;
@@ -737,6 +779,22 @@ function RoomContent() {
       );
     } finally {
       setCameraBusy(false);
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    setScreenShareBusy(true);
+    setScreenShareError(null);
+    try {
+      await local.localParticipant.setScreenShareEnabled(
+        !screenShareOn,
+        SCREEN_SHARE_CAPTURE,
+        SCREEN_SHARE_PUBLISH,
+      );
+    } catch (err) {
+      setScreenShareError(screenShareErrorMessage(err));
+    } finally {
+      setScreenShareBusy(false);
     }
   };
 
@@ -852,6 +910,21 @@ function RoomContent() {
                   {cameraBusy ? "Please wait…" : cameraOn ? "Stop video" : "Start video"}
                 </span>
               </button>
+              <button
+                type="button"
+                className={`dock-btn${screenShareOn ? " dock-btn--live" : ""}`}
+                onClick={toggleScreenShare}
+                disabled={screenShareBusy || connectionState !== ConnectionState.Connected}
+                aria-pressed={screenShareOn}
+                title={screenShareOn ? "Stop sharing your screen" : "Share your screen"}
+              >
+                <span className="dock-btn-icon">
+                  <IconScreen size={20} />
+                </span>
+                <span className="dock-btn-label">
+                  {screenShareBusy ? "Please wait…" : screenShareOn ? "Stop sharing" : "Share screen"}
+                </span>
+              </button>
             </div>
             <p className="dock-hint">
               {micOn
@@ -860,8 +933,8 @@ function RoomContent() {
             </p>
           </div>
 
-          {(micError || cameraError) && (
-            <p className="error-text">{micError ?? cameraError}</p>
+          {(micError || cameraError || screenShareError) && (
+            <p className="error-text">{micError ?? cameraError ?? screenShareError}</p>
           )}
         </section>
 
@@ -971,6 +1044,7 @@ export default function Home() {
           token={token}
           serverUrl={livekitUrl}
           connect={true}
+          options={ROOM_OPTIONS}
           data-lk-theme="default"
           style={{ width: "100%" }}
         >

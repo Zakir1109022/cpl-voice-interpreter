@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { Track } from "livekit-client";
 import {
   SCREEN_SHARE_CAPTURE,
+  ROOM_OPTIONS,
   SCREEN_SHARE_PUBLISH,
   isShareLocked,
   pickStageShare,
   screenShareErrorMessage,
   shouldMuteRawAudio,
+  shouldYieldShare,
 } from "./screen-share";
 
 const alice = { identity: "alice", trackSid: "TR_a" };
@@ -130,5 +132,42 @@ describe("isShareLocked", () => {
 
   it("lets a sharer who lost the stage stop their own share", () => {
     expect(isShareLocked("alice", "me", true)).toBe(false);
+  });
+});
+
+describe("identity ordering", () => {
+  it("orders identities by code unit, the same on every client locale", () => {
+    const upper = { identity: "Zed", trackSid: "TR_z" };
+    const lower = { identity: "bob", trackSid: "TR_b" };
+    expect(pickStageShare([lower, upper], null)).toBe("TR_z");
+  });
+});
+
+describe("shouldYieldShare", () => {
+  it("keeps sharing when nobody else shares", () => {
+    expect(shouldYieldShare("me", [])).toBeNull();
+  });
+
+  it("yields to a simultaneous sharer whose identity sorts first", () => {
+    expect(shouldYieldShare("mia", ["zoe", "alice"])).toBe("alice");
+  });
+
+  it("keeps sharing when every other sharer sorts after", () => {
+    expect(shouldYieldShare("alice", ["bob", "zoe"])).toBeNull();
+  });
+});
+
+describe("capture safety", () => {
+  it("excludes the meeting tab and system audio so the interpretation is not re-broadcast", () => {
+    expect(SCREEN_SHARE_CAPTURE).toMatchObject({
+      selfBrowserSurface: "exclude",
+      systemAudio: "exclude",
+    });
+  });
+});
+
+describe("ROOM_OPTIONS", () => {
+  it("asks for layers in physical pixels so HiDPI viewers get the 1080p layer", () => {
+    expect(ROOM_OPTIONS).toEqual({ adaptiveStream: { pixelDensity: "screen" }, dynacast: true });
   });
 });

@@ -18,9 +18,9 @@ import type {
   Participant,
   RemoteParticipant,
   RemoteTrackPublication,
-  RoomOptions,
 } from "livekit-client";
 import {
+  ROOM_OPTIONS,
   SCREEN_SHARE_CAPTURE,
   SCREEN_SHARE_PUBLISH,
   TRANSLATED_TRACK_PREFIX,
@@ -28,6 +28,7 @@ import {
   pickStageShare,
   screenShareErrorMessage,
   shouldMuteRawAudio,
+  shouldYieldShare,
 } from "./screen-share";
 
 // The shape `useTracks` returns for a concrete (non-placeholder) source.
@@ -35,10 +36,6 @@ type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[
 type ScreenShareTrackReference = ReturnType<typeof useTracks<[Track.Source.ScreenShare]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
-
-// Adaptive stream + dynacast let each viewer receive the simulcast layer its
-// connection and tile size can take, and stop layers nobody watches.
-const ROOM_OPTIONS: RoomOptions = { adaptiveStream: true, dynacast: true };
 
 // How often the translated tracks are sampled for their audio level.
 const SPEAKING_POLL_MS = 250;
@@ -583,6 +580,26 @@ function useStageShare(): ScreenShareTrackReference | null {
   return humans.find((track) => track.publication.trackSid === pickedSid) ?? null;
 }
 
+/**
+ * The people other than the local participant who are publishing a screen share.
+ *
+ * Unlike the stage, this does not wait for the share to be subscribed: the
+ * yield rule must react as soon as a competing share is announced.
+ */
+function useRemoteSharers(localIdentity: string): Participant[] {
+  const tracks = useTracks([Track.Source.ScreenShare], { onlySubscribed: false });
+  return useMemo(
+    () =>
+      tracks
+        .map((track) => track.participant)
+        .filter(
+          (participant) =>
+            participant.kind !== ParticipantKind.AGENT && participant.identity !== localIdentity,
+        ),
+    [tracks, localIdentity],
+  );
+}
+
 function ScreenShareStage({
   trackRef,
   cameraTracks,
@@ -771,6 +788,7 @@ function RoomContent() {
   const micOn = local.isMicrophoneEnabled;
   const cameraOn = local.isCameraEnabled;
   const screenShareOn = local.isScreenShareEnabled;
+  const remoteSharers = useRemoteSharers(localIdentity);
   const otherSharer =
     stageShare && stageShare.participant.identity !== localIdentity
       ? stageShare.participant
@@ -864,17 +882,66 @@ function RoomContent() {
     }
   };
 
+  // Two shares started within the network delay both go live. The sharer whose
+  // identity sorts later stops, so every client ends up showing the same one.
+  const yieldTo = screenShareOn
+    ? shouldYieldShare(
+        localIdentity,
+        remoteSharers.map((participant) => participant.identity),
+      )
+    : null;
+  const yieldToName = yieldTo
+    ? displayNameOf(remoteSharers.find((participant) => participant.identity === yieldTo)!)
+    : null;
+  useEffect(() => {
+    if (!yieldToName) return;
+    setScreenShareError(`${yieldToName} started sharing at the same time, so their screen is shown.`);
+    local.localParticipant.setScreenShareEnabled(false).catch(() => {
+      setScreenShareError("Could not stop screen sharing. Press Stop sharing.");
+    });
+  }, [yieldToName, local.localParticipant]);
+
+  // Starting is split into pick-then-publish so the lock is checked again after
+  // the browser picker closes: someone may have started sharing while it was open.
+  const startScreenShare = async () => {
+    const tracks = await local.localParticipant.createScreenTracks(SCREEN_SHARE_CAPTURE);
+    const firstSharer = [...(room?.remoteParticipants.values() ?? [])].find(
+      (participant) =>
+        participant.kind !== ParticipantKind.AGENT &&
+        participant.isScreenShareEnabled,
+    );
+    if (firstSharer) {
+      tracks.forEach((track) => track.stop());
+      setScreenShareError(`${displayNameOf(firstSharer)} started sharing first.`);
+      return;
+    }
+    try {
+      for (const track of tracks) {
+        await local.localParticipant.publishTrack(track, SCREEN_SHARE_PUBLISH);
+      }
+    } catch (err) {
+      // Undo a half-published share (video out, audio failed) before reporting.
+      await Promise.allSettled(
+        tracks.map((track) => local.localParticipant.unpublishTrack(track)),
+      );
+      tracks.forEach((track) => track.stop());
+      throw err;
+    }
+  };
+
   const toggleScreenShare = async () => {
     setScreenShareBusy(true);
     setScreenShareError(null);
     try {
-      await local.localParticipant.setScreenShareEnabled(
-        !screenShareOn,
-        SCREEN_SHARE_CAPTURE,
-        SCREEN_SHARE_PUBLISH,
-      );
+      if (screenShareOn) {
+        await local.localParticipant.setScreenShareEnabled(false);
+      } else {
+        await startScreenShare();
+      }
     } catch (err) {
-      setScreenShareError(screenShareErrorMessage(err));
+      setScreenShareError(
+        screenShareOn ? "Could not stop screen sharing." : screenShareErrorMessage(err),
+      );
     } finally {
       setScreenShareBusy(false);
     }

@@ -28,7 +28,12 @@ The room page is a three-part console:
 └──────────────────────────────────────────┘
 ```
 
-The lock is enforced in each browser, not by the server, so two people pressing **Share screen** at the same instant can both publish. Each browser then keeps whichever share it put on stage first, so the stage never flips; a browser that had no share on stage picks by identity order (`pickStageShare` in `web/app/screen-share.ts`). The sharer whose share is not on stage can still press **Stop sharing**.
+The lock is enforced in each browser, not by the server, so it is checked twice:
+
+- **After the browser's share picker closes.** Starting a share captures the screen first (`createScreenTracks`) and publishes only if nobody else started sharing while the picker was open. Otherwise the capture is dropped and the dock says "`<Name>` started sharing first."
+- **When two shares go live together** (both started within the network delay). The sharer whose identity sorts later stops their own share and is told "`<Name>` started sharing at the same time, so their screen is shown." (`shouldYieldShare`). Every browser converges on the same share.
+
+Identities are compared by code unit, not by locale, so every browser orders them the same way. Until a race settles, each browser keeps whichever share it put on stage first (`pickStageShare`), so the stage does not flip back and forth.
 
 A participant's avatar and their video tile both pulse while their interpretation is playing. The dock buttons are the only controls that publish media; everything else in the room is read-only.
 
@@ -224,9 +229,12 @@ Screen share is published for sharp text first, smooth motion second (`web/app/s
 | Setting | Value | Why |
 |---|---|---|
 | Capture | up to 1920×1080 at 15 fps, `contentHint: "detail"`, `audio: true` | text stays crisp; shared tab audio is captured |
+| Capture safety | `selfBrowserSurface: "exclude"`, `systemAudio: "exclude"` | the sharer hears the interpretation in the meeting tab; sharing that tab, or the whole screen with system audio, would re-broadcast it to everyone |
 | Top layer | `maxBitrate: 3_500_000`, `maxFramerate: 15` | full quality for viewers on good connections |
 | Simulcast layers | `ScreenSharePresets.h360fps15`, `ScreenSharePresets.h720fps15` | a viewer on a weak connection drops to a softer picture instead of freezing |
-| Room | `adaptiveStream: true`, `dynacast: true` | each viewer receives the layer their connection and tile size can take; unwatched layers stop |
+| Room | `adaptiveStream: { pixelDensity: "screen" }`, `dynacast: true` | each viewer receives the layer their connection and stage size **in physical pixels** can take; unwatched layers stop |
+
+The stage is at most about 1000 CSS px wide, so at the default pixel density of 1 every viewer would only ever ask for the 720p layer. Measuring in physical pixels sends the 1080p layer to HiDPI (1.5×, 2×) screens. On a 1× screen the 720p layer already fills the stage pixel for pixel, and dynacast pauses the unused 1080p layer.
 
 The sharer uploads all three layers, so a weak uplink degrades the share for everyone. Safari has limited support for capturing screen audio; the picture still works.
 
@@ -288,6 +296,8 @@ Manual end-to-end check (two browsers, one `bn` speaker and one `en` listener):
 18. A presses **Stop sharing** (then repeat with the browser's own "Stop sharing" bar): both stages return to the camera grid, and B's button is enabled again.
 19. A shares, then leaves the room: B's stage returns to the camera grid or "No video yet".
 20. A opens the share picker and cancels it: no error text appears, and the button reads **Share screen**.
-21. In `chrome://webrtc-internals` on A, the outbound screen video shows three layers, the top one near 1920×1080.
+21. In `chrome://webrtc-internals` on A, the outbound screen video shows three layers, the top one near 1920×1080. The top layer is only **active** while a HiDPI viewer watches; with only 1× viewers, dynacast pauses it.
+22. Open the share picker in A and B, choose in B first, then in A: A must not publish, and must show "B started sharing first."
+23. A shares and opens the meeting tab in the picker: the meeting tab must not be offered.
 
 Manual results: not yet recorded for simultaneous interpretation.

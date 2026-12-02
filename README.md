@@ -12,7 +12,7 @@ The room page is a three-part console:
 
 - **Top bar** — the product mark, the active language pair, the room name and the connection state.
 - **Stage** (left, fills the width) — the camera grid. While nobody has a camera on, it shows a short "No video yet" placeholder instead. Below the grid sits the **control dock**: a microphone button and a camera button, side by side, with the active one highlighted in green and a one-line hint about the microphone state.
-- **Roster rail** (right, 340 px) — the participant list, each row with an avatar, the participant's name, their language chip, what they hear, and their microphone state. The rail carries the interpreter's guarantees ("You hear the interpretation only — raw voices are muted") and the signed-in identity at the bottom. It collapses below the stage on narrow screens.
+- **Roster rail** (right, 340 px) — the participant list, each row with an avatar, the participant's name, their language chip, what they hear, and their microphone state. The rail carries the interpreter's guarantees ("You hear the interpretation and shared screen audio — raw voices are muted") and the signed-in identity at the bottom. It collapses below the stage on narrow screens.
 
 A participant's avatar and their video tile both pulse while their interpretation is playing. The dock buttons are the only controls that publish media; everything else in the room is read-only.
 
@@ -144,6 +144,8 @@ The LiveKit web client gives up after a short burst of metadata lookups and fire
 
 **3. Raw voices are muted client-side, the translated track is not.**
 LiveKit plays every subscribed remote audio track, so the receiver would otherwise hear the other participant's untranslated speech on top of the interpretation. `useOnlyTranslatedAudio` unsubscribes the remote participants' microphone tracks and leaves the agent's `translated-*` tracks subscribed. The agent keeps its own subscription to the source microphone — that is what the speech recognition needs.
+
+Shared screen audio (`Track.Source.ScreenShareAudio`, e.g. a video playing in a shared tab) is deliberately **kept subscribed**, so everyone hears it mixed with the interpretation. It is never translated: the agent's `RoomIO` accepts `SOURCE_MICROPHONE` audio only. The rule lives in `shouldMuteRawAudio` (`web/app/screen-share.ts`).
 
 **4. The agent must not be hidden at the LiveKit level.**
 `ParticipantPermission.hidden` is exposed by livekit-agents as `WorkerPermissions(hidden=True)`, but it cannot be used here: the LiveKit server never broadcasts a hidden participant's `ParticipantInfo` to the other participants, and the web client discovers remote tracks *only* through `ParticipantInfo`. A hidden agent would therefore publish tracks that the client never learns about, and `RoomAudioRenderer` would render nothing — a total audio outage. The interpreter is hidden **client-side** instead: `web/app/page.tsx` filters participants with `ParticipantKind.AGENT` out of the list and the people counter, while the status banner keeps reporting translation health.

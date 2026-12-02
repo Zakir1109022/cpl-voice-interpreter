@@ -15,12 +15,12 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from "livekit-client";
 import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
+import { TRANSLATED_TRACK_PREFIX, shouldMuteRawAudio } from "./screen-share";
 
 // The shape `useTracks` returns for a concrete (non-placeholder) source.
 type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
-const TRANSLATED_TRACK_PREFIX = "translated-";
 
 // How often the translated tracks are sampled for their audio level.
 const SPEAKING_POLL_MS = 250;
@@ -350,6 +350,8 @@ function useTranslatedTrackRetry() {
  * Only the remote participants' own microphone tracks are muted. The agent's
  * translated tracks stay subscribed, and the agent keeps its own subscription
  * to the source microphone, which is what the speech recognition needs.
+ * Shared screen audio also stays subscribed, so a video played in a shared tab
+ * is heard; the agent never translates it (it listens to microphones only).
  *
  * Side effect: the LiveKit server clears a publisher's speaking state for a
  * subscriber that unsubscribes from it, so the muted speaker stops pulsing here.
@@ -366,8 +368,7 @@ function useOnlyTranslatedAudio() {
       for (const participant of room.remoteParticipants.values()) {
         if (participant.kind === ParticipantKind.AGENT) continue;
         for (const publication of participant.trackPublications.values()) {
-          if (publication.kind !== Track.Kind.Audio) continue;
-          if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) continue;
+          if (!shouldMuteRawAudio(publication)) continue;
           if (!publication.isSubscribed) continue;
           try {
             publication.setSubscribed(false);
@@ -382,8 +383,7 @@ function useOnlyTranslatedAudio() {
     const handlePublished = (publication: RemoteTrackPublication, participant?: RemoteParticipant) => {
       if (!participant) return;
       if (participant.kind === ParticipantKind.AGENT) return;
-      if (publication.kind !== Track.Kind.Audio) return;
-      if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return;
+      if (!shouldMuteRawAudio(publication)) return;
       try {
         publication.setSubscribed(false);
       } catch {
@@ -896,7 +896,7 @@ function RoomContent() {
             </p>
           )}
           <div className="roster-foot">
-            <span>You hear the interpretation only — raw voices are muted.</span>
+            <span>You hear the interpretation and shared screen audio — raw voices are muted.</span>
             <span>The interpreter runs in the background.</span>
             <span>Signed in as {displayNameOf(local.localParticipant)}</span>
           </div>

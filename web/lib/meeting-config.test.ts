@@ -3,9 +3,9 @@ import { readMeetingConfig } from "./meeting-config";
 
 const passcode = "p".repeat(16);
 const secret = "s".repeat(32);
-const base = { STAFF_PASSCODE: passcode, MEETING_LINK_SECRET: secret } as NodeJS.ProcessEnv;
+const base = { STAFF_PASSCODE: passcode, MEETING_LINK_SECRET: secret };
 
-function problemsOf(env: NodeJS.ProcessEnv): string[] {
+function problemsOf(env: Record<string, string>): string[] {
   const result = readMeetingConfig(env);
   return result.ok ? [] : result.problems;
 }
@@ -25,7 +25,7 @@ describe("readMeetingConfig", () => {
   });
 
   it("rejects a missing secret", () => {
-    expect(problemsOf({ STAFF_PASSCODE: passcode } as NodeJS.ProcessEnv).join()).toContain(
+    expect(problemsOf({ STAFF_PASSCODE: passcode }).join()).toContain(
       "MEETING_LINK_SECRET",
     );
   });
@@ -58,7 +58,7 @@ describe("readMeetingConfig", () => {
   it("never reports secret values", () => {
     const shortPass = "shortpass1";
     const shortSecret = "short-secret-value";
-    const text = problemsOf({ STAFF_PASSCODE: shortPass, MEETING_LINK_SECRET: shortSecret } as NodeJS.ProcessEnv).join();
+    const text = problemsOf({ STAFF_PASSCODE: shortPass, MEETING_LINK_SECRET: shortSecret }).join();
     expect(text).not.toContain(shortPass);
     expect(text).not.toContain(shortSecret);
   });

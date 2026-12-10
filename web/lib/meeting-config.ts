@@ -11,7 +11,7 @@ const DEFAULT_TTL_DAYS = 7;
 
 /** Reads the meeting-link settings; problems name variables only, never values. */
 export function readMeetingConfig(
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): { ok: true; config: MeetingConfig } | { ok: false; problems: string[] } {
   const passcode = (env.STAFF_PASSCODE ?? "").trim();
   const secret = (env.MEETING_LINK_SECRET ?? "").trim();

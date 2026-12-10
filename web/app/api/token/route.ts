@@ -5,20 +5,12 @@ import {
   RoomConfiguration,
 } from "livekit-server-sdk";
 import { NextResponse } from "next/server";
+import { readMeetingConfig } from "@/lib/meeting-config";
+import { verifyMeeting } from "@/lib/meeting-link";
+import { LANGUAGE_PAIRS, normalizePair } from "@/lib/pairs";
 
-const DEFAULT_ROOM_NAME = "interpreter-room";
 const DEFAULT_AGENT_NAME = "meeting-interpreter";
 const DEFAULT_TOKEN_TTL_SECONDS = 3600;
-
-// Each room runs exactly one language pair; a participant picks one language from
-// the pair and hears the other. Keep the canonical order (bn < en < ja) so that
-// "ja-bn" and "bn-ja" are treated as the same pair.
-const LANGUAGE_PAIRS: Record<string, readonly string[]> = {
-  "bn-en": ["bn", "en"],
-  "bn-ja": ["bn", "ja"],
-  "en-ja": ["en", "ja"],
-};
-const DEFAULT_PAIR = "bn-en";
 
 // LiveKit identities and room names are user-supplied, so keep them to a
 // conservative character set rather than forwarding arbitrary strings.
@@ -45,19 +37,11 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** Canonicalize a pair code ("JA-BN", "bn_ja", "bn, ja" -> "bn-ja"), or "" if unknown. */
-function normalizePair(value: string): string {
-  const parts = value
-    .toLowerCase()
-    .replace(/[_,]/g, "-")
-    .split("-")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  if (parts.length !== 2 || parts[0] === parts[1]) return "";
-  const code = [`${parts[0]}-${parts[1]}`, `${parts[1]}-${parts[0]}`].find(
-    (candidate) => candidate in LANGUAGE_PAIRS,
-  );
-  return code ?? "";
+/** Link expiry as integer Unix seconds, from a number or a string of digits; NaN otherwise. */
+function parseExp(value: unknown): number {
+  if (typeof value === "number") return value;
+  const text = asString(value);
+  return /^\d+$/.test(text) ? Number(text) : Number.NaN;
 }
 
 function pairMetadata(pair: string): string {
@@ -87,6 +71,11 @@ function pairFromMetadata(metadata: string | undefined): string {
  * Creates a token for one participant and makes sure the interpreter agent is
  * dispatched to the room.
  *
+ * Only joins carrying a meeting link signed by /api/meetings are admitted: the
+ * signature covers room, pair and expiry, and is checked before LiveKit is
+ * contacted, so a client cannot invent a room (and agent cost) on their own.
+ * Expiry is checked only here; a meeting in progress is not cut off.
+ *
  * The room's language pair flows to the agent through two channels: the token's
  * `roomConfig.metadata` (applied atomically when LiveKit creates the room) and,
  * for rooms that already exist, the dispatch metadata. Because one room runs one
@@ -115,6 +104,11 @@ export async function POST(request: Request) {
     console.error(`[api/token] missing server configuration: ${missing.join(", ")}`);
     return errorResponse("Server is not configured for token generation", 500);
   }
+  const settings = readMeetingConfig();
+  if (!settings.ok) {
+    console.error(`[api/token] invalid server configuration: ${settings.problems.join(", ")}`);
+    return errorResponse("Server is not configured for token generation", 500);
+  }
 
   let body: unknown;
   try {
@@ -126,19 +120,18 @@ export async function POST(request: Request) {
   const payload = (body ?? {}) as Record<string, unknown>;
   const identity = asString(payload.identity);
   const language = asString(payload.language).toLowerCase();
-  const room = asString(payload.room) || asString(process.env.LIVEKIT_ROOM_NAME) || DEFAULT_ROOM_NAME;
+  const room = asString(payload.room);
+  const pair = normalizePair(asString(payload.pair));
 
-  const requestedPair = asString(payload.pair)
-    ? normalizePair(asString(payload.pair))
-    : asString(process.env.LANGUAGE_PAIR)
-      ? normalizePair(asString(process.env.LANGUAGE_PAIR))
-      : DEFAULT_PAIR;
-  const pair = requestedPair || "";
+  const check = verifyMeeting(
+    { room, pair: asString(payload.pair), exp: parseExp(payload.exp), sig: asString(payload.sig) },
+    settings.config.secret,
+    Math.floor(Date.now() / 1000),
+  );
+  if (check === "invalid") return errorResponse("This meeting link is invalid", 403);
+  if (check === "expired") return errorResponse("This meeting link has expired", 403);
   if (!pair) {
-    return errorResponse(
-      `pair must be one of: ${Object.keys(LANGUAGE_PAIRS).join(", ")}`,
-      400,
-    );
+    return errorResponse(`pair must be one of: ${Object.keys(LANGUAGE_PAIRS).join(", ")}`, 400);
   }
   const pairLanguages = LANGUAGE_PAIRS[pair];
 
@@ -148,7 +141,7 @@ export async function POST(request: Request) {
       400,
     );
   }
-  if (!pairLanguages.includes(language)) {
+  if (!(pairLanguages as readonly string[]).includes(language)) {
     return errorResponse(`language must be one of: ${pairLanguages.join(", ")}`, 400);
   }
   if (!ROOM_PATTERN.test(room)) {

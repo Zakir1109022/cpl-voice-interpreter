@@ -864,3 +864,14 @@ select optgroup {
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------- copy link */
+.copy-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copy-link-text {
+  font-size: 12px;
+}

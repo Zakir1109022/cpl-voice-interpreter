@@ -90,7 +90,7 @@ export default function Home() {
         )}
 
         {created && (
-          <div className="field" role="status" aria-live="polite">
+          <div className="result-panel" role="status" aria-live="polite">
             <label className="field">
               <span className="section-label">Meeting link</span>
               <input

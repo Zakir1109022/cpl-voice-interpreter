@@ -31,7 +31,7 @@ The camera is off by default, so an audio-only meeting shows the "No video yet" 
 
 ### Frontend structure
 
-The whole client lives in `web/app/page.tsx`; all styling lives in `web/app/globals.css`.
+The client has two pages. `/` (`web/app/page.tsx`) is the staff home: a hero, the interpreter's unique features, the language pairs and the steps of a meeting, with its copy in `web/lib/home-content.ts`. Every **Create meeting** button there opens a slide-over panel (`web/app/components/create-meeting-panel.tsx`, a native `<dialog>`) that holds the create-meeting form. `/m/[room]` is the join form and the meeting room (`web/app/components/meeting-room.tsx`). All styling lives in `web/app/globals.css`.
 
 The stylesheet is token-driven: every colour, radius and shadow comes from a `--interp-*` custom property in `:root`, so a theme change is a `:root` edit. The palette is the light "Daylight" theme; video tiles keep a dark frame, and their overlay colours are the only literals outside `:root`, each marked `/* on-video */`. `web/lib/theme.test.ts` enforces this, the WCAG AA contrast of the token pairs and the reduced-motion rule below. The Inter font is self-hosted from `web/app/fonts/` (loaded with `next/font/local`), so the build needs no network access. Class names follow a BEM-ish convention — `.roster-row`, `.roster-row--speaking`, `.dock-btn`, `.dock-btn--live`, `.dock-btn--muted` — so the modifier rules stay next to their base rule.
 
@@ -86,7 +86,7 @@ npm run dev
 
 ### Creating and sharing a meeting
 
-Each meeting runs in its own room, so several meetings can run at once. Staff open `/`, enter the staff passcode and choose the language pair, and press **Create meeting**. The page shows a link (`/m/<room>?pair=…&exp=…&sig=…`) to copy and send to clients; it stays joinable for 7 days (`MEETING_LINK_TTL_DAYS`). The link is signed, so a client cannot change its room or pair, and nobody can start a meeting without the passcode. A meeting already in progress is not cut off when its link expires.
+Each meeting runs in its own room, so several meetings can run at once. Staff open `/` and press **Create meeting**, which opens a side panel; there they enter the staff passcode, choose the language pair and press **Create meeting** again. The panel shows a link (`/m/<room>?pair=…&exp=…&sig=…`) to copy and send to clients; it stays joinable for 7 days (`MEETING_LINK_TTL_DAYS`). The link is signed, so a client cannot change its room or pair, and nobody can start a meeting without the passcode. A meeting already in progress is not cut off when its link expires.
 
 A client opening the link enters a name and picks their language from the meeting's pair. Staff join through the same link (**Join now**).
 

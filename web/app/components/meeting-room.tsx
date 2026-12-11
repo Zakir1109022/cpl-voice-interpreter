@@ -15,6 +15,7 @@ import {
 import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from "livekit-client";
 import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
 import type { Language, PairCode } from "@/lib/pairs";
+import { dockButtonClass } from "@/lib/dock-classes";
 import { CopyLinkButton } from "./copy-link-button";
 import {
   DEFAULT_PAIR,
@@ -799,7 +800,7 @@ function RoomContent() {
             <div className="dock-group">
               <button
                 type="button"
-                className={`dock-btn${micOn ? " dock-btn--live" : ""}`}
+                className={dockButtonClass({ on: micOn, mutedWhenOff: true })}
                 onClick={toggleMicrophone}
                 disabled={micBusy || connectionState !== ConnectionState.Connected}
                 aria-pressed={micOn}
@@ -814,7 +815,7 @@ function RoomContent() {
               </button>
               <button
                 type="button"
-                className={`dock-btn${cameraOn ? " dock-btn--live" : ""}`}
+                className={dockButtonClass({ on: cameraOn, mutedWhenOff: false })}
                 onClick={toggleCamera}
                 disabled={cameraBusy || connectionState !== ConnectionState.Connected}
                 aria-pressed={cameraOn}

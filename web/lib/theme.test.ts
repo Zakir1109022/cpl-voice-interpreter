@@ -117,3 +117,18 @@ describe("classes later tasks rely on", () => {
     expect(css).toMatch(new RegExp(`(^|\\n|,\\s*)${selector.replace(/[.[\]-]/g, "\\$&")}[\\s,{:.]`));
   });
 });
+
+describe("form field backgrounds", () => {
+  // `.input` outranks `select`, so a `background` shorthand on the shared
+  // field rules would reset the select's chevron background-image to none.
+  it.each([".input,\nselect,\ntextarea {", ".input:focus-visible,\nselect:focus-visible,\ntextarea:focus-visible {"])(
+    "rule %j sets background-color, not the background shorthand",
+    (head) => {
+      const normalised = css.replace(/\r\n/g, "\n");
+      const start = normalised.indexOf(head);
+      expect(start).toBeGreaterThan(-1);
+      const body = normalised.slice(start, normalised.indexOf("}", start));
+      expect(body).not.toMatch(/\n\s*background\s*:/);
+    },
+  );
+});

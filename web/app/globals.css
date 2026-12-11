@@ -904,7 +904,7 @@ select,
 textarea {
   min-height: 44px;
   color: var(--interp-text);
-  background: var(--interp-surface-2);
+  background-color: var(--interp-surface-2);
   border: 1px solid var(--interp-border-strong);
   border-radius: var(--interp-radius-sm);
   padding: 0.6rem 0.8rem;
@@ -919,7 +919,7 @@ select:focus-visible,
 textarea:focus-visible {
   outline: none;
   border-color: var(--interp-accent);
-  background: var(--interp-surface);
+  background-color: var(--interp-surface);
   box-shadow: var(--interp-focus);
 }
 

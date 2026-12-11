@@ -1,19 +1,40 @@
 :root {
-  color-scheme: dark;
-  --interp-bg: #070912;
-  --interp-surface: rgba(255, 255, 255, 0.055);
-  --interp-border: rgba(255, 255, 255, 0.09);
-  --interp-text: #eef1f8;
-  --interp-muted: rgba(238, 241, 248, 0.66);
-  --interp-faint: rgba(238, 241, 248, 0.42);
-  --interp-accent: #6366f1;
-  --interp-accent-soft: rgba(99, 102, 241, 0.18);
-  --interp-teal: #2dd4bf;
-  --interp-success: #34d399;
-  --interp-warning: #fbbf24;
-  --interp-danger: #f87171;
+  color-scheme: light;
+  /* Daylight theme. Shades were darkened from the design's first picks where
+     web/lib/theme.test.ts showed a WCAG contrast pair falling short. */
+  --interp-bg: #f4f6fb;
+  --interp-surface: #ffffff;
+  --interp-surface-2: #f8fafc;
+  --interp-border: #e3e7ee;
+  --interp-border-strong: #848e9d;
+  --interp-text: #111827;
+  --interp-muted: #4b5563;
+  --interp-faint: #646b78;
+  --interp-accent: #2563eb;
+  --interp-accent-hover: #1d4ed8;
+  --interp-accent-soft: #eff6ff;
+  --interp-success: #15803d;
+  --interp-success-soft: #dcfce7;
+  --interp-warning: #b45309;
+  --interp-warning-soft: #fef3c7;
+  --interp-danger: #b91c1c;
+  --interp-danger-soft: #fee2e2;
+  --interp-speaking: #0d9488;
+  --interp-teal: var(--interp-speaking);
+  --interp-video-bg: #0f172a;
+  --interp-lang-en: #4f46e5;
+  --interp-lang-en-text: #3730a3;
+  --interp-lang-en-soft: #eef2ff;
+  --interp-lang-bn: #0f766e;
+  --interp-lang-bn-text: #115e59;
+  --interp-lang-bn-soft: #f0fdfa;
+  --interp-lang-ja: #db2777;
+  --interp-lang-ja-text: #9d174d;
+  --interp-lang-ja-soft: #fdf2f8;
   --interp-radius: 16px;
-  --interp-shadow: 0 22px 48px -30px rgba(0, 0, 0, 0.95);
+  --interp-radius-sm: 10px;
+  --interp-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 12px 32px -16px rgba(17, 24, 39, 0.18);
+  --interp-focus: 0 0 0 3px rgba(37, 99, 235, 0.35);
   --interp-shell: 1440px;
 }
 

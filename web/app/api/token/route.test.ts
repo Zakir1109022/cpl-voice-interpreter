@@ -4,6 +4,7 @@ import { signMeeting } from "@/lib/meeting-link";
 const sdk = vi.hoisted(() => ({
   listDispatch: vi.fn(),
   createDispatch: vi.fn(),
+  tokenOptions: [] as Array<{ identity: string; name: string }>,
 }));
 
 vi.mock("livekit-server-sdk", () => ({
@@ -13,6 +14,9 @@ vi.mock("livekit-server-sdk", () => ({
   },
   AccessToken: class {
     roomConfig: unknown;
+    constructor(_key: string, _secret: string, options: { identity: string; name: string }) {
+      sdk.tokenOptions.push(options);
+    }
     addGrant() {}
     async toJwt() {
       return "jwt-token";
@@ -64,6 +68,7 @@ beforeEach(() => {
   vi.setSystemTime(nowMs);
   sdk.listDispatch.mockReset().mockResolvedValue([]);
   sdk.createDispatch.mockReset().mockResolvedValue({});
+  sdk.tokenOptions.length = 0;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
@@ -127,5 +132,27 @@ describe("POST /api/token", () => {
       { agentName: "meeting-interpreter", metadata: JSON.stringify({ pair: "bn-ja" }) },
     ]);
     expect((await POST(request(link()))).status).toBe(409);
+  });
+
+  it.each(["Rahim Uddin", "রহিম", "山田 太郎"])(
+    "accepts the display name %j and derives a safe identity",
+    async (name) => {
+      const res = await POST(request(link({ identity: name })));
+      expect(res.status).toBe(200);
+      const options = sdk.tokenOptions[0];
+      expect(options.name).toBe(name);
+      expect(options.identity).toMatch(/^[A-Za-z0-9._@-]{1,128}$/);
+    },
+  );
+
+  it("gives two people with the same name different identities", async () => {
+    await POST(request(link({ identity: "Alice" })));
+    await POST(request(link({ identity: "Alice" })));
+    expect(sdk.tokenOptions[0].identity).not.toBe(sdk.tokenOptions[1].identity);
+  });
+
+  it("rejects an empty or over-long name", async () => {
+    expect((await POST(request(link({ identity: "   " })))).status).toBe(400);
+    expect((await POST(request(link({ identity: "x".repeat(65) })))).status).toBe(400);
   });
 });

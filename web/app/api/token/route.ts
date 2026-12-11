@@ -4,6 +4,7 @@ import {
   RoomAgentDispatch,
   RoomConfiguration,
 } from "livekit-server-sdk";
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { readMeetingConfig } from "@/lib/meeting-config";
 import { verifyMeeting } from "@/lib/meeting-link";
@@ -12,9 +13,8 @@ import { LANGUAGE_PAIRS, normalizePair } from "@/lib/pairs";
 const DEFAULT_AGENT_NAME = "meeting-interpreter";
 const DEFAULT_TOKEN_TTL_SECONDS = 3600;
 
-// LiveKit identities and room names are user-supplied, so keep them to a
-// conservative character set rather than forwarding arbitrary strings.
-const IDENTITY_PATTERN = /^[A-Za-z0-9._@-]{1,128}$/;
+// Room names are user-supplied, so keep them to a conservative character set
+// rather than forwarding arbitrary strings.
 const ROOM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 function errorResponse(message: string, status: number) {
@@ -35,6 +35,24 @@ function tokenTtlSeconds(): number {
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+// Clients type their real name, in any script and with spaces. It is shown as the
+// participant name; the LiveKit identity (which also ends up in translated track
+// names) is derived from it, ASCII-only and with a random suffix so two people
+// with the same name never knock each other out of the room.
+const MAX_NAME_LENGTH = 64;
+const IDENTITY_SLUG_LENGTH = 32;
+const IDENTITY_SUFFIX_BYTES = 3;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function identityFor(name: string): string {
+  const slug = name
+    .normalize("NFKD")
+    .replace(/[^A-Za-z0-9._@-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, IDENTITY_SLUG_LENGTH);
+  return `${slug || "guest"}-${randomBytes(IDENTITY_SUFFIX_BYTES).toString("hex")}`;
 }
 
 /** Link expiry as integer Unix seconds, from a number or a string of digits; NaN otherwise. */
@@ -118,7 +136,7 @@ export async function POST(request: Request) {
   }
 
   const payload = (body ?? {}) as Record<string, unknown>;
-  const identity = asString(payload.identity);
+  const name = asString(payload.identity);
   const language = asString(payload.language).toLowerCase();
   const room = asString(payload.room);
   const pair = normalizePair(asString(payload.pair));
@@ -135,11 +153,8 @@ export async function POST(request: Request) {
   }
   const pairLanguages = LANGUAGE_PAIRS[pair];
 
-  if (!IDENTITY_PATTERN.test(identity)) {
-    return errorResponse(
-      "identity must be 1-128 characters using letters, digits, '_', '.', '@' or '-'",
-      400,
-    );
+  if (name.length === 0 || name.length > MAX_NAME_LENGTH || CONTROL_CHARS.test(name)) {
+    return errorResponse(`Enter a name of 1-${MAX_NAME_LENGTH} characters`, 400);
   }
   if (!(pairLanguages as readonly string[]).includes(language)) {
     return errorResponse(`language must be one of: ${pairLanguages.join(", ")}`, 400);
@@ -170,8 +185,8 @@ export async function POST(request: Request) {
     }
 
     const token = new AccessToken(apiKey, apiSecret, {
-      identity,
-      name: identity,
+      identity: identityFor(name),
+      name,
       ttl: tokenTtlSeconds(),
       attributes: { language, pair },
     });

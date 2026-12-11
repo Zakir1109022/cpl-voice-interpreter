@@ -67,11 +67,14 @@ function JoinMeeting({ meeting }: { meeting: MeetingParams }) {
       <CardHead title="Join Meeting" subtitle={`Live ${PAIR_INFO[meeting.pair].label} interpretation`} />
 
       <label className="field">
-        <span className="section-label">Identity</span>
+        <span className="section-label">Your name</span>
         <input
           value={identity}
           onChange={(e) => setIdentity(e.target.value)}
-          placeholder="e.g. alice"
+          placeholder="e.g. Rahim Uddin"
+          autoComplete="name"
+          maxLength={64}
+          required
           className="input"
         />
       </label>
@@ -95,7 +98,11 @@ function JoinMeeting({ meeting }: { meeting: MeetingParams }) {
       <button type="submit" className="btn btn--primary join-submit" disabled={loading}>
         {loading ? "Joining…" : "Join Room"}
       </button>
-      {error && <p className="error-text join-error">{error}</p>}
+      {error && (
+        <p className="error-text join-error" role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }
@@ -112,7 +119,7 @@ function MeetingLinkPage() {
     return (
       <div className="join">
         <CardHead title="Meeting link incomplete" subtitle="Live interpretation for the room" />
-        <p className="error-text">
+        <p className="error-text" role="alert">
           This meeting link is incomplete. Ask the organiser to send it again.
         </p>
       </div>

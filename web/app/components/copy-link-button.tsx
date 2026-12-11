@@ -31,7 +31,7 @@ export function CopyLinkButton({ text, label = "Copy meeting link" }: { text: st
   return (
     <div className="copy-link">
       <button type="button" className="btn" onClick={() => void copy()} disabled={!text}>
-        {state === "copied" ? "Copied" : label}
+        <span aria-live="polite">{state === "copied" ? "Copied" : label}</span>
       </button>
       {state === "failed" && (
         <input className="input copy-link-text" readOnly value={text} aria-label="Meeting link" onFocus={(e) => e.currentTarget.select()} />

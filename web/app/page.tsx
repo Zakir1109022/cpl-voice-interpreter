@@ -61,6 +61,7 @@ export default function Home() {
             value={passcode}
             onChange={(e) => setPasscode(e.target.value)}
             className="input"
+            required
           />
         </label>
 
@@ -82,10 +83,14 @@ export default function Home() {
         <button type="submit" className="btn btn--primary join-submit" disabled={loading}>
           {loading ? "Creating…" : "Create meeting"}
         </button>
-        {error && <p className="error-text join-error">{error}</p>}
+        {error && (
+          <p className="error-text join-error" role="alert">
+            {error}
+          </p>
+        )}
 
         {created && (
-          <div className="field">
+          <div className="field" role="status" aria-live="polite">
             <label className="field">
               <span className="section-label">Meeting link</span>
               <input

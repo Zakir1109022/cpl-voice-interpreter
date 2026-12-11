@@ -59,3 +59,61 @@ describe("Daylight tokens", () => {
     expect(contrastRatio(colour(fg), colour(bg))).toBeGreaterThanOrEqual(min);
   });
 });
+
+/** The stylesheet with the :root block blanked out, keeping line numbers. */
+function componentLines(): { line: number; text: string; raw: string }[] {
+  const rootStart = css.search(/:root\s*\{/);
+  const rootEnd = css.indexOf("}", rootStart) + 1;
+  const blanked = css.slice(0, rootStart) + css.slice(rootStart, rootEnd).replace(/[^\n]/g, " ") + css.slice(rootEnd);
+  const rawLines = css.split("\n");
+  // Comments are removed for matching, but the raw line keeps the marker.
+  const stripped = blanked.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+  return stripped.split("\n").map((text, i) => ({ line: i + 1, text, raw: rawLines[i] }));
+}
+
+function ruleBlock(selector: string): string {
+  const start = css.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`No rule for ${selector}`);
+  return css.slice(start, css.indexOf("}", start));
+}
+
+describe("no colour literals outside :root", () => {
+  it("references tokens only, except lines marked /* on-video */", () => {
+    const literal = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/;
+    const offenders = componentLines()
+      .filter(({ text, raw }) => literal.test(text) && !raw.includes("/* on-video */"))
+      .map(({ line, raw }) => `${line}: ${raw.trim()}`);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("reduced motion", () => {
+  it("lists every animated selector in the prefers-reduced-motion block", () => {
+    const mediaStart = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    expect(mediaStart).toBeGreaterThan(-1);
+    const mediaBody = css.slice(mediaStart, css.indexOf("}", css.indexOf("{", css.indexOf("{", mediaStart) + 1)));
+    const mediaSelectors = mediaBody
+      .slice(mediaBody.indexOf("{") + 1, mediaBody.lastIndexOf("{"))
+      .split(",")
+      .map((s) => s.trim());
+    const outside = css.slice(0, mediaStart) + css.slice(css.indexOf("}", css.indexOf("}", mediaStart) + 1) + 1);
+    const animated = [...outside.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, , body]) => /(^|[;\s])animation\s*:\s*(?!none)/.test(body))
+      .flatMap(([, selector]) => selector.split(",").map((s) => s.replace(/\/\*[\s\S]*?\*\//g, "").trim()));
+    expect(animated.length).toBeGreaterThan(0);
+    for (const selector of animated) expect(mediaSelectors).toContain(selector);
+  });
+});
+
+describe("select chevron", () => {
+  it("draws the chevron in the muted text colour", () => {
+    const muted = tokens["--interp-muted"].replace("#", "").toLowerCase();
+    expect(ruleBlock("\nselect")).toContain(`stroke='%23${muted}'`);
+  });
+});
+
+describe("classes later tasks rely on", () => {
+  it.each([".btn--primary", ".result-panel", ".dock-btn--muted", "[data-lk-theme]"])("defines %s", (selector) => {
+    expect(css).toMatch(new RegExp(`(^|\\n|,\\s*)${selector.replace(/[.[\]-]/g, "\\$&")}[\\s,{:.]`));
+  });
+});

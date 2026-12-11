@@ -20,7 +20,6 @@
   --interp-danger: #b91c1c;
   --interp-danger-soft: #fee2e2;
   --interp-speaking: #0d9488;
-  --interp-teal: var(--interp-speaking);
   --interp-video-bg: #0f172a;
   --interp-lang-en: #4f46e5;
   --interp-lang-en-text: #3730a3;
@@ -45,11 +44,12 @@
 body {
   margin: 0;
   min-height: 100vh;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
   color: var(--interp-text);
   background:
-    radial-gradient(1200px 620px at 8% -18%, rgba(99, 102, 241, 0.22), transparent 60%),
-    radial-gradient(1000px 520px at 106% -6%, rgba(45, 212, 191, 0.14), transparent 56%),
+    radial-gradient(1100px 520px at 50% -20%, color-mix(in srgb, var(--interp-accent) 6%, transparent), transparent 70%),
     var(--interp-bg);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -75,20 +75,29 @@ main {
   border: 0;
 }
 
+/* LiveKitRoom carries data-lk-theme="default", whose stock rules assume a
+   dark page. Hand colour, scheme and font back to the Daylight theme. */
+[data-lk-theme] {
+  color: var(--interp-text);
+  color-scheme: light;
+  font-family: inherit;
+  background: transparent;
+}
+
 /* --------------------------------------------------------------- console */
 
 .console {
   width: min(var(--interp-shell), 100%);
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px;
+  gap: 20px;
+  padding: 24px;
 }
 
 .console-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
+  gap: 20px;
   align-items: stretch;
 }
 
@@ -116,12 +125,13 @@ main {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
   border-radius: 12px;
-  color: #fff;
-  background: linear-gradient(140deg, var(--interp-accent), #a855f7);
-  box-shadow: 0 10px 24px -12px rgba(99, 102, 241, 0.9);
+  color: var(--interp-surface);
+  background: var(--interp-accent);
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--interp-accent) 70%, transparent);
 }
 
 .brand-copy {
@@ -130,14 +140,14 @@ main {
 
 .brand-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 .brand-sub {
   margin: 2px 0 0;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   color: var(--interp-faint);
 }
 
@@ -154,29 +164,29 @@ main {
   gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 550;
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--interp-muted);
   background: var(--interp-surface);
   border: 1px solid var(--interp-border);
 }
 
 .pill--ok {
-  color: #d7fbe8;
-  border-color: rgba(52, 211, 153, 0.35);
-  background: rgba(52, 211, 153, 0.12);
+  color: var(--interp-success);
+  border-color: color-mix(in srgb, var(--interp-success) 30%, transparent);
+  background: var(--interp-success-soft);
 }
 
 .pill--warn {
-  color: #fdf3d7;
-  border-color: rgba(251, 191, 36, 0.32);
-  background: rgba(251, 191, 36, 0.12);
+  color: var(--interp-warning);
+  border-color: color-mix(in srgb, var(--interp-warning) 30%, transparent);
+  background: var(--interp-warning-soft);
 }
 
 .pill--off {
-  color: #fbdada;
-  border-color: rgba(248, 113, 113, 0.32);
-  background: rgba(248, 113, 113, 0.12);
+  color: var(--interp-danger);
+  border-color: color-mix(in srgb, var(--interp-danger) 30%, transparent);
+  background: var(--interp-danger-soft);
 }
 
 .dot {
@@ -184,28 +194,32 @@ main {
   height: 7px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
 }
 
 /* ------------------------------------------------------------------ join */
 
 .join {
-  width: min(440px, 100%);
+  width: min(460px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 26px;
+  gap: 18px;
+  padding: 32px;
   border-radius: var(--interp-radius);
   border: 1px solid var(--interp-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.025));
+  background: var(--interp-surface);
   box-shadow: var(--interp-shadow);
 }
 
 .join-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 4px;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+
+.join .brand-title {
+  font-size: 1.35rem;
 }
 
 .field {
@@ -218,7 +232,7 @@ main {
 .join-submit {
   justify-content: center;
   margin-top: 4px;
-  padding: 13px 18px;
+  min-height: 46px;
 }
 
 .join-error {
@@ -227,17 +241,27 @@ main {
 
 .section-label {
   margin: 0;
-  font-size: 0.72rem;
-  font-weight: 650;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--interp-faint);
 }
 
 .counter {
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   color: var(--interp-faint);
   font-variant-numeric: tabular-nums;
+}
+
+/* The staff page shows the created link in its own tinted panel so it
+   stands out from the form above it. */
+.result-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--interp-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--interp-accent) 40%, transparent);
+  background: var(--interp-accent-soft);
 }
 
 /* ---------------------------------------------------------- participants */
@@ -245,14 +269,14 @@ main {
 .roster {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
+  gap: 14px;
+  padding: 20px;
   border-radius: var(--interp-radius);
   border: 1px solid var(--interp-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  background: var(--interp-surface);
   box-shadow: var(--interp-shadow);
   position: sticky;
-  top: 20px;
+  top: 24px;
 }
 
 .roster-head {
@@ -268,27 +292,30 @@ main {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .roster-row {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 10px 10px;
-  border-radius: 12px;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--interp-radius-sm);
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.028);
+  border-left-width: 3px;
+  background: var(--interp-surface-2);
   transition: background 0.18s ease, border-color 0.18s ease;
 }
 
 .roster-row:hover {
-  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--interp-border);
 }
 
-.roster-row--speaking {
-  border-color: rgba(45, 212, 191, 0.34);
-  background: linear-gradient(90deg, rgba(45, 212, 191, 0.13), rgba(255, 255, 255, 0.03));
+.roster-row--speaking,
+.roster-row--speaking:hover {
+  border-color: color-mix(in srgb, var(--interp-speaking) 30%, transparent);
+  border-left-color: var(--interp-speaking);
+  background: color-mix(in srgb, var(--interp-speaking) 8%, var(--interp-surface));
 }
 
 .roster-avatar {
@@ -299,23 +326,23 @@ main {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  color: #fff;
+  color: var(--interp-surface);
   font-size: 0.78rem;
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: 0.02em;
-  background: linear-gradient(140deg, #475569, #64748b);
+  background: var(--interp-muted);
 }
 
 .roster-avatar--en {
-  background: linear-gradient(140deg, #4f46e5, #818cf8);
+  background: var(--interp-lang-en);
 }
 
 .roster-avatar--bn {
-  background: linear-gradient(140deg, #0d9488, #2dd4bf);
+  background: var(--interp-lang-bn);
 }
 
 .roster-avatar--ja {
-  background: linear-gradient(140deg, #db2777, #fb7185);
+  background: var(--interp-lang-ja);
 }
 
 /* The ring is a separate element so the speaking state can animate a
@@ -329,19 +356,19 @@ main {
 }
 
 .roster-row--speaking .roster-avatar-ring {
-  border-color: var(--interp-teal);
+  border-color: var(--interp-speaking);
   animation: interp-pulse 1.5s ease-out infinite;
 }
 
 @keyframes interp-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.45);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--interp-speaking) 45%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 8px rgba(45, 212, 191, 0);
+    box-shadow: 0 0 0 8px transparent;
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(45, 212, 191, 0);
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
@@ -358,7 +385,7 @@ main {
 }
 
 .roster-name {
-  font-size: 0.88rem;
+  font-size: 0.92rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -374,7 +401,7 @@ main {
 }
 
 .roster-sub-text {
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   color: var(--interp-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -383,29 +410,30 @@ main {
 
 .roster-note {
   margin: 0;
-  padding: 11px 12px;
-  border-radius: 10px;
-  border: 1px dashed rgba(255, 255, 255, 0.14);
-  font-size: 0.74rem;
-  line-height: 1.45;
-  color: var(--interp-faint);
+  padding: 12px 14px;
+  border-radius: var(--interp-radius-sm);
+  border: 1px dashed var(--interp-border-strong);
+  background: var(--interp-surface-2);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--interp-muted);
 }
 
 .roster-note--warn {
   border-style: solid;
-  border-color: rgba(251, 191, 36, 0.28);
-  background: rgba(251, 191, 36, 0.08);
-  color: #fde9b8;
+  border-color: color-mix(in srgb, var(--interp-warning) 35%, transparent);
+  background: var(--interp-warning-soft);
+  color: var(--interp-warning);
 }
 
 .roster-foot {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--interp-border);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 0.68rem;
+  gap: 4px;
+  font-size: 0.74rem;
   color: var(--interp-faint);
 }
 
@@ -414,56 +442,56 @@ main {
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
-  font-size: 0.72rem;
-  color: var(--interp-muted);
+  font-size: 0.76rem;
+  color: var(--interp-success);
 }
 
 .mic-state--off {
-  color: var(--interp-faint);
+  color: var(--interp-danger);
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   color: var(--interp-muted);
   border: 1px solid var(--interp-border);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--interp-surface);
 }
 
 .chip--you {
-  color: #e0e7ff;
-  border-color: rgba(99, 102, 241, 0.4);
+  color: var(--interp-accent);
+  border-color: color-mix(in srgb, var(--interp-accent) 30%, transparent);
   background: var(--interp-accent-soft);
 }
 
 .chip--en {
-  color: #e0e7ff;
-  border-color: rgba(129, 140, 248, 0.4);
-  background: rgba(79, 70, 229, 0.18);
+  color: var(--interp-lang-en-text);
+  border-color: color-mix(in srgb, var(--interp-lang-en) 25%, transparent);
+  background: var(--interp-lang-en-soft);
 }
 
 .chip--bn {
-  color: #ccfbf1;
-  border-color: rgba(45, 212, 191, 0.4);
-  background: rgba(13, 148, 136, 0.2);
+  color: var(--interp-lang-bn-text);
+  border-color: color-mix(in srgb, var(--interp-lang-bn) 25%, transparent);
+  background: var(--interp-lang-bn-soft);
 }
 
 .chip--ja {
-  color: #fce7f3;
-  border-color: rgba(251, 113, 133, 0.4);
-  background: rgba(219, 39, 119, 0.2);
+  color: var(--interp-lang-ja-text);
+  border-color: color-mix(in srgb, var(--interp-lang-ja) 25%, transparent);
+  background: var(--interp-lang-ja-soft);
 }
 
 .chip--warn {
-  color: #fef3c7;
-  border-color: rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.14);
+  color: var(--interp-warning);
+  border-color: color-mix(in srgb, var(--interp-warning) 35%, transparent);
+  background: var(--interp-warning-soft);
 }
 
 .speak-bars {
@@ -477,7 +505,7 @@ main {
 .speak-bars span {
   width: 3px;
   border-radius: 2px;
-  background: var(--interp-teal);
+  background: var(--interp-speaking);
   animation: interp-bars 0.9s ease-in-out infinite;
 }
 
@@ -513,11 +541,11 @@ main {
 .stage {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px;
+  gap: 16px;
+  padding: 20px;
   border-radius: var(--interp-radius);
   border: 1px solid var(--interp-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.022));
+  background: var(--interp-surface);
   box-shadow: var(--interp-shadow);
 }
 
@@ -534,10 +562,10 @@ main {
   justify-content: center;
   gap: 8px;
   text-align: center;
-  padding: 42px 24px;
+  padding: 48px 24px;
   border-radius: 14px;
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  background: radial-gradient(520px 220px at 50% 0%, rgba(99, 102, 241, 0.14), transparent 70%);
+  border: 1px dashed var(--interp-border-strong);
+  background: var(--interp-surface-2);
 }
 
 .stage-empty-mark {
@@ -546,35 +574,37 @@ main {
   width: 52px;
   height: 52px;
   border-radius: 16px;
-  color: #c7d2fe;
-  border: 1px solid rgba(99, 102, 241, 0.34);
-  background: rgba(99, 102, 241, 0.14);
+  color: var(--interp-accent);
+  border: 1px solid color-mix(in srgb, var(--interp-accent) 25%, transparent);
+  background: var(--interp-accent-soft);
 }
 
 .stage-empty-title {
   margin: 4px 0 0;
-  font-size: 0.98rem;
-  font-weight: 650;
+  font-size: 1.02rem;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .stage-empty-text {
   margin: 0;
   max-width: 46ch;
-  font-size: 0.8rem;
-  line-height: 1.5;
+  font-size: 0.86rem;
+  line-height: 1.55;
   color: var(--interp-faint);
 }
 
 /* ------------------------------------------------------------------ video */
 
+/* Tiles keep a dark frame on the light page: video and its name overlay
+   read best on dark, so the overlay colours below are deliberate literals. */
 .video-tile {
   position: relative;
   margin: 0;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--interp-border);
-  background: #0b0f1f;
+  background: var(--interp-video-bg);
   aspect-ratio: 16 / 9;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
@@ -592,8 +622,8 @@ main {
 }
 
 .video-tile--speaking {
-  border-color: rgba(45, 212, 191, 0.55);
-  box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.35), 0 18px 40px -28px rgba(45, 212, 191, 0.8);
+  border: 2px solid var(--interp-speaking);
+  box-shadow: 0 14px 32px -20px color-mix(in srgb, var(--interp-speaking) 80%, transparent);
 }
 
 .video-tile-foot {
@@ -606,7 +636,7 @@ main {
   justify-content: space-between;
   gap: 8px;
   padding: 20px 10px 9px;
-  background: linear-gradient(180deg, transparent, rgba(3, 6, 18, 0.78));
+  background: linear-gradient(180deg, transparent, rgba(3, 6, 18, 0.78)); /* on-video */
   pointer-events: none;
 }
 
@@ -615,10 +645,10 @@ main {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  color: #fff; /* on-video */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); /* on-video */
 }
 
 .video-tile-mic {
@@ -628,15 +658,15 @@ main {
   height: 24px;
   flex: 0 0 auto;
   border-radius: 50%;
-  color: #d7fbe8;
-  background: rgba(52, 211, 153, 0.2);
-  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #d7fbe8; /* on-video */
+  background: rgba(52, 211, 153, 0.2); /* on-video */
+  border: 1px solid rgba(52, 211, 153, 0.36); /* on-video */
 }
 
 .video-tile-mic--off {
-  color: #fbdada;
-  background: rgba(248, 113, 113, 0.18);
-  border-color: rgba(248, 113, 113, 0.34);
+  color: #fbdada; /* on-video */
+  background: rgba(248, 113, 113, 0.18); /* on-video */
+  border-color: rgba(248, 113, 113, 0.34); /* on-video */
 }
 
 /* ------------------------------------------------------------------- dock */
@@ -646,11 +676,10 @@ main {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 14px;
+  padding: 16px;
   border-radius: 14px;
   border: 1px solid var(--interp-border);
-  background: rgba(9, 12, 26, 0.72);
-  backdrop-filter: blur(8px);
+  background: var(--interp-surface-2);
 }
 
 .dock-group {
@@ -665,22 +694,22 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 18px 9px 9px;
-  border: 1px solid var(--interp-border);
+  min-height: 44px;
+  padding: 5px 20px 5px 5px;
+  border: 1px solid var(--interp-border-strong);
   border-radius: 999px;
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--interp-text);
-  background: rgba(255, 255, 255, 0.055);
+  background: var(--interp-surface);
   cursor: pointer;
-  transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease,
-    border-color 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .dock-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--interp-surface-2);
 }
 
 .dock-btn:active:not(:disabled) {
@@ -688,8 +717,8 @@ main {
 }
 
 .dock-btn:focus-visible {
-  outline: 2px solid var(--interp-teal);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--interp-focus);
 }
 
 .dock-btn:disabled {
@@ -704,19 +733,26 @@ main {
   height: 34px;
   border-radius: 50%;
   color: var(--interp-muted);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--interp-surface-2);
   transition: color 0.15s ease, background 0.15s ease;
 }
 
-.dock-btn--live {
-  border-color: rgba(52, 211, 153, 0.4);
-  background: rgba(52, 211, 153, 0.12);
-  color: #d7fbe8;
+.dock-btn--live,
+.dock-btn--live:hover:not(:disabled) {
+  border-color: var(--interp-success);
+  background: var(--interp-success);
+  color: var(--interp-surface);
 }
 
 .dock-btn--live .dock-btn-icon {
-  color: #d7fbe8;
-  background: rgba(52, 211, 153, 0.22);
+  color: var(--interp-surface);
+  background: color-mix(in srgb, var(--interp-surface) 20%, transparent);
+}
+
+/* A muted microphone shows a red icon so "you are muted" reads at a glance. */
+.dock-btn--muted .dock-btn-icon {
+  color: var(--interp-danger);
+  background: var(--interp-danger-soft);
 }
 
 .dock-btn-label {
@@ -725,30 +761,36 @@ main {
 
 .dock-hint {
   margin: 0;
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   color: var(--interp-faint);
   text-align: center;
 }
 
 /* -------------------------------------------------------------- controls */
 
+/* The base button is the neutral, secondary look; .btn--primary is the
+   one blue call to action. */
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 11px 18px;
-  border: 1px solid transparent;
-  border-radius: 11px;
+  min-height: 42px;
+  padding: 10px 18px;
+  border: 1px solid var(--interp-border-strong);
+  border-radius: var(--interp-radius-sm);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--interp-text);
+  background: var(--interp-surface);
+  text-decoration: none;
   cursor: pointer;
-  transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
 .btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--interp-surface-2);
 }
 
 .btn:active:not(:disabled) {
@@ -756,8 +798,8 @@ main {
 }
 
 .btn:focus-visible {
-  outline: 2px solid var(--interp-teal);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--interp-focus);
 }
 
 .btn:disabled {
@@ -766,14 +808,20 @@ main {
 }
 
 .btn--primary {
-  background: linear-gradient(140deg, var(--interp-accent), #8b5cf6);
-  box-shadow: 0 14px 30px -18px rgba(99, 102, 241, 0.95);
+  border-color: var(--interp-accent);
+  color: var(--interp-surface);
+  background: var(--interp-accent);
+}
+
+.btn--primary:hover:not(:disabled) {
+  border-color: var(--interp-accent-hover);
+  background: var(--interp-accent-hover);
 }
 
 .error-text {
   margin: 12px 0 0;
-  font-size: 0.78rem;
-  color: #fca5a5;
+  font-size: 0.84rem;
+  color: var(--interp-danger);
 }
 
 /* ---------------------------------------------------------------- status */
@@ -785,29 +833,37 @@ main {
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--interp-border);
-  background: rgba(255, 255, 255, 0.035);
+  border-left: 4px solid var(--interp-accent);
+  background: var(--interp-surface);
+  box-shadow: var(--interp-shadow);
 }
 
 .status--success {
-  border-color: rgba(52, 211, 153, 0.34);
-  background: rgba(52, 211, 153, 0.1);
-  color: #d1fae5;
+  border-color: color-mix(in srgb, var(--interp-success) 30%, transparent);
+  border-left-color: var(--interp-success);
+  background: var(--interp-success-soft);
+  color: var(--interp-success);
 }
 
 .status--warning {
-  border-color: rgba(251, 191, 36, 0.32);
-  background: rgba(251, 191, 36, 0.1);
-  color: #fef3c7;
+  border-color: color-mix(in srgb, var(--interp-warning) 30%, transparent);
+  border-left-color: var(--interp-warning);
+  background: var(--interp-warning-soft);
+  color: var(--interp-warning);
 }
 
 .status--error {
-  border-color: rgba(248, 113, 113, 0.34);
-  background: rgba(248, 113, 113, 0.1);
-  color: #fee2e2;
+  border-color: color-mix(in srgb, var(--interp-danger) 30%, transparent);
+  border-left-color: var(--interp-danger);
+  background: var(--interp-danger-soft);
+  color: var(--interp-danger);
 }
 
 .status--info {
-  color: var(--interp-muted);
+  border-color: color-mix(in srgb, var(--interp-accent) 30%, transparent);
+  border-left-color: var(--interp-accent);
+  background: var(--interp-accent-soft);
+  color: var(--interp-accent);
 }
 
 .status-icon {
@@ -824,36 +880,47 @@ main {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 0.86rem;
-  font-weight: 650;
+  font-size: 0.9rem;
+  font-weight: 700;
 }
 
 .status-text {
   margin: 4px 0 0;
-  font-size: 0.78rem;
-  color: currentColor;
-  opacity: 0.82;
+  font-size: 0.84rem;
+  color: var(--interp-text);
   word-break: break-word;
 }
 
 .status-raw {
   margin: 6px 0 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.7rem;
-  opacity: 0.7;
+  font-size: 0.72rem;
+  color: var(--interp-muted);
   word-break: break-all;
 }
 
 .input,
 select,
 textarea {
+  min-height: 44px;
   color: var(--interp-text);
-  background: rgba(15, 19, 40, 0.92);
-  border: 1px solid var(--interp-border);
-  border-radius: 0.6rem;
-  padding: 0.6rem;
+  background: var(--interp-surface-2);
+  border: 1px solid var(--interp-border-strong);
+  border-radius: var(--interp-radius-sm);
+  padding: 0.6rem 0.8rem;
+  font: inherit;
   font-size: 0.96rem;
-  line-height: 1.2;
+  line-height: 1.3;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--interp-accent);
+  background: var(--interp-surface);
+  box-shadow: var(--interp-focus);
 }
 
 .input::placeholder,
@@ -866,17 +933,11 @@ select {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M6 9l6 6 6-6' stroke='%23eef1f8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M6 9l6 6 6-6' stroke='%234b5563' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.6rem center;
+  background-position: right 0.75rem center;
   background-size: 16px 16px;
-  padding-right: 2rem;
-}
-
-select option,
-select optgroup {
-  color: var(--interp-text);
-  background: #0f1328;
+  padding-right: 2.2rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -901,4 +962,5 @@ select optgroup {
   display: flex;
   gap: 8px;
   align-items: flex-start;
+  flex-wrap: wrap;
 }

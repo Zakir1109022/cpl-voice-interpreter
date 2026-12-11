@@ -77,14 +77,20 @@ cd web
 npm install
 cp .env.example .env.local
 # Set NEXT_PUBLIC_LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
-# (same LiveKit project as the agent) and optionally LIVEKIT_ROOM_NAME /
-# AGENT_NAME / LANGUAGE_PAIR / TOKEN_TTL_SECONDS
+# (same LiveKit project as the agent), STAFF_PASSCODE and MEETING_LINK_SECRET,
+# and optionally AGENT_NAME / TOKEN_TTL_SECONDS / MEETING_LINK_TTL_DAYS / TRUST_PROXY
 
 npm run dev
 # Open http://localhost:3000
 ```
 
-Join with an identity, choose a language pair and your language, then press **Unmute** in the control dock to publish your microphone - the agent can only translate audio from participants who are unmuted. For the chosen pair, a participant receives translations into the partner language (`translated-<target>` tracks):
+### Creating and sharing a meeting
+
+Each meeting runs in its own room, so several meetings can run at once. Staff open `/`, enter the staff passcode and choose the language pair, and press **Create meeting**. The page shows a link (`/m/<room>?pair=…&exp=…&sig=…`) to copy and send to clients; it stays joinable for 7 days (`MEETING_LINK_TTL_DAYS`). The link is signed, so a client cannot change its room or pair, and nobody can start a meeting without the passcode. A meeting already in progress is not cut off when its link expires.
+
+A client opening the link enters a name and picks their language from the meeting's pair. Staff join through the same link (**Join now**).
+
+On joining, press **Unmute** in the control dock to publish your microphone - the agent can only translate audio from participants who are unmuted. For the chosen pair, a participant receives translations into the partner language (`translated-<target>` tracks):
 
 - **Bengali ⇄ English** (`bn-en`): English speakers receive `translated-bn`, Bengali speakers receive `translated-en`
 - **Bengali ⇄ Japanese** (`bn-ja`): Bengali speakers receive `translated-ja`, Japanese speakers receive `translated-bn`
@@ -123,12 +129,16 @@ Web variables (`web/.env.example`):
 
 - `NEXT_PUBLIC_LIVEKIT_URL` (client-visible room URL; also used by the token route when `LIVEKIT_URL` is unset)
 - `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (server-side token generation only)
-- `LIVEKIT_ROOM_NAME` (optional, default `interpreter-room`) - the shared meeting room
+- `STAFF_PASSCODE` (required, at least 16 characters) - shared staff passcode for creating meetings
+- `MEETING_LINK_SECRET` (required, at least 32 characters) - signs meeting links; rotating it invalidates every outstanding link
 - `AGENT_NAME` (optional, default `meeting-interpreter`) - must match the agent's `AGENT_NAME`
-- `LANGUAGE_PAIR` (optional, default `bn-en`) - default pair when a join request omits one
 - `TOKEN_TTL_SECONDS` (optional, default `3600`)
+- `MEETING_LINK_TTL_DAYS` (optional, default `7`)
+- `TRUST_PROXY` (optional) - `true` only behind exactly one trusted reverse proxy; enables a per-IP lockout after 10 wrong passcodes in 15 minutes. Without it there is no lockout, so the 16-character passcode is the protection.
 
-The join request sends the selected pair; the token endpoint stamps it into the token attributes, the dispatch metadata and `roomConfig.metadata`, and the agent reads it to run one pair per room. Joining an existing room with a conflicting pair is rejected.
+Capacity: each meeting gets its own agent job, and each job runs one STT→LLM→TTS session per participant. Size the agent deployment for the expected peak (about 5 concurrent meetings) and load-test with two live meetings before rollout.
+
+The meeting link carries the pair; the token endpoint stamps it into the token attributes, the dispatch metadata and `roomConfig.metadata`, and the agent reads it to run one pair per room. Joining an existing room with a conflicting pair is rejected.
 
 The web client must point at the **same LiveKit project** as the agent, otherwise the dispatch lands in a project with no registered worker and no translation session starts.
 
@@ -228,13 +238,14 @@ uv run pytest -q      # config, routing, prompts, segmenter, segment worker, wir
 uv run ruff check .   # line length 100, rules: E, F, I, W, UP, B (web/ and docs/ excluded)
 
 cd web
+npm test             # Vitest: link signing, passcode/lockout, /api/meetings and /api/token
 npx tsc --noEmit      # type-check the client
-npm run build         # compiles the Next.js client and type-checks /api/token
+npm run build         # compiles the Next.js client and type-checks the API routes
 ```
 
 Manual end-to-end check (two browsers, one `bn` speaker and one `en` listener):
 
-1. Join the same room from both browsers, unmute the speaker.
+1. Create a meeting at `/` and open its link in both browsers, unmute the speaker.
 2. The agent must not appear in either participant list, and the counter must read "2 people", not "3 people".
 3. The listener must hear the speaker's English translation and see the speaker's row pulse while it plays.
 4. The speaker must hear the listener's Bengali translation.

@@ -26,7 +26,8 @@ export async function createMeeting(
   }
 
   // A proxy error page is HTML, not JSON; fall back to the status code.
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const raw: unknown = await res.json().catch(() => ({}));
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   if (!res.ok) {
     const message = typeof data.error === "string" && data.error ? data.error : `${GENERIC_ERROR} (${res.status})`;
     return { ok: false, error: message };

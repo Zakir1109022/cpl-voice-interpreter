@@ -61,6 +61,14 @@ describe("createMeeting", () => {
     expect(result).toEqual({ ok: false, error: "Could not create the meeting" });
   });
 
+  it("treats a JSON null body as an error instead of throwing", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(500, null));
+
+    const result = await createMeeting({ passcode: "p", pair: "bn-en" }, fetchImpl);
+
+    expect(result).toEqual({ ok: false, error: "Could not create the meeting (500)" });
+  });
+
   it("reports a network failure", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));

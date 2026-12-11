@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, MouseEvent } from "react";
+import type { FormEvent, MouseEvent, PointerEvent } from "react";
 import type { PairCode } from "@/lib/pairs";
+import { isBackdropClick } from "@/lib/backdrop-click";
 import { createMeeting, type CreatedMeeting } from "@/lib/create-meeting";
 import { CopyLinkButton } from "./copy-link-button";
 import { IconSpark } from "./meeting-room";
@@ -19,6 +20,7 @@ export function CreateMeetingPanel({ open, onClose }: { open: boolean; onClose: 
   // Bumped on every submit and every close, so a response that arrives after
   // the panel was closed (or resubmitted) is dropped instead of shown later.
   const requestId = useRef(0);
+  const pressTarget = useRef<EventTarget | null>(null);
   const [passcode, setPasscode] = useState("");
   const [pair, setPair] = useState<PairCode>(DEFAULT_PAIR);
   const [created, setCreated] = useState<CreatedMeeting | null>(null);
@@ -53,9 +55,16 @@ export function CreateMeetingPanel({ open, onClose }: { open: boolean; onClose: 
     onClose();
   };
 
+  // .create-panel-body fills the dialog, so only the backdrop targets the
+  // dialog itself; the press target rules out drags that end there.
+  const handlePointerDown = (event: PointerEvent<HTMLDialogElement>) => {
+    pressTarget.current = event.target;
+  };
+
   const handleBackdropClick = (event: MouseEvent<HTMLDialogElement>) => {
-    // .create-panel-body fills the dialog, so only a backdrop click lands here.
-    if (event.target === event.currentTarget) dialogRef.current?.close();
+    const backdrop = isBackdropClick(pressTarget.current, event.target, event.currentTarget);
+    pressTarget.current = null;
+    if (backdrop) dialogRef.current?.close();
   };
 
   const submit = async (event: FormEvent) => {
@@ -79,6 +88,7 @@ export function CreateMeetingPanel({ open, onClose }: { open: boolean; onClose: 
       className="create-panel"
       aria-labelledby="create-panel-title"
       onClose={handleClose}
+      onPointerDown={handlePointerDown}
       onClick={handleBackdropClick}
     >
       <div className="create-panel-body">

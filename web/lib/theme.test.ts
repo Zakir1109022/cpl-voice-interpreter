@@ -116,7 +116,7 @@ describe("select chevron", () => {
 });
 
 describe("classes later tasks rely on", () => {
-  it.each([".btn--primary", ".result-panel", ".dock-btn--muted", "[data-lk-theme]"])("defines %s", (selector) => {
+  it.each([".btn--primary", ".result-panel", ".dock-btn--muted", "[data-lk-theme]", ".create-panel", ".create-panel-head", ".create-panel-close", ".home", ".home-hero", ".feature-grid", ".pair-grid", ".step-list", ".home-closing"])("defines %s", (selector) => {
     expect(css).toMatch(new RegExp(`(^|\\n|,\\s*)${selector.replace(/[.[\]-]/g, "\\$&")}[\\s,{:.]`));
   });
 });

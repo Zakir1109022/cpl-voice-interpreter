@@ -267,6 +267,255 @@ main {
   background: var(--interp-accent-soft);
 }
 
+/* ---------------------------------------------------------- create panel */
+
+/* Native <dialog> pinned to the right edge as a slide-over. The UA styles
+   centre a dialog with a margin and cap its height, so both are reset. */
+.create-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(460px, 100%);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: none;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--interp-border);
+  color: var(--interp-text);
+  background: var(--interp-surface);
+  box-shadow: var(--interp-shadow);
+}
+
+.create-panel[open] {
+  animation: create-panel-in 200ms ease-out;
+}
+
+@keyframes create-panel-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+.create-panel::backdrop {
+  background: color-mix(in srgb, var(--interp-text) 35%, transparent);
+}
+
+.create-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: 100%;
+  padding: 28px;
+  overflow-y: auto;
+}
+
+.create-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.create-panel-head .brand-title {
+  font-size: 1.35rem;
+}
+
+.create-panel-close {
+  margin-left: auto;
+  min-height: 38px;
+  width: 38px;
+  padding: 0;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.create-panel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* ------------------------------------------------------------------ home */
+
+.home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+
+.home-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.home-brand-name {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+/* The global `main` centres a single card; the home page is a long column. */
+.home {
+  display: block;
+  min-height: 0;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px 64px;
+}
+
+.home-hero {
+  padding: 56px 0 48px;
+  max-width: 760px;
+}
+
+.home-eyebrow {
+  margin: 0 0 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--interp-accent);
+}
+
+.home-title {
+  margin: 0;
+  font-size: 2.4rem;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.home-subtitle {
+  margin: 16px 0 0;
+  font-size: 1.1rem;
+  color: var(--interp-muted);
+}
+
+.home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 28px;
+}
+
+.home-pair-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-section {
+  padding: 32px 0;
+}
+
+.home-section-title {
+  margin: 0 0 18px;
+  font-size: 1.35rem;
+  letter-spacing: -0.01em;
+}
+
+.feature-grid,
+.pair-grid,
+.step-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px;
+  border-radius: var(--interp-radius);
+  border: 1px solid var(--interp-border);
+  background: var(--interp-surface);
+  box-shadow: var(--interp-shadow);
+}
+
+.home-card-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--interp-accent);
+  background: var(--interp-accent-soft);
+}
+
+.home-card-title {
+  margin: 4px 0 0;
+  font-size: 1rem;
+}
+
+.home-card-body {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--interp-muted);
+}
+
+.step-number {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--interp-accent);
+}
+
+.home-closing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 32px;
+  padding: 28px;
+  border-radius: var(--interp-radius);
+  border: 1px solid color-mix(in srgb, var(--interp-accent) 40%, transparent);
+  background: var(--interp-accent-soft);
+}
+
+.home-closing .home-section-title {
+  margin-bottom: 6px;
+}
+
+@media (min-width: 640px) {
+  .feature-grid,
+  .step-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .pair-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 1024px) {
+  .feature-grid,
+  .step-list {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .home-title {
+    font-size: 1.8rem;
+  }
+
+  .home-hero {
+    padding: 32px 0;
+  }
+}
+
 /* ---------------------------------------------------------- participants */
 
 .roster {
@@ -951,7 +1200,8 @@ select.input {
 
 @media (prefers-reduced-motion: reduce) {
   .speak-bars span,
-  .roster-row--speaking .roster-avatar-ring {
+  .roster-row--speaking .roster-avatar-ring,
+  .create-panel[open] {
     animation: none;
   }
 }

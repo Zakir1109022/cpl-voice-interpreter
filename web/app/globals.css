@@ -33,7 +33,10 @@
   --interp-radius: 16px;
   --interp-radius-sm: 10px;
   --interp-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 12px 32px -16px rgba(17, 24, 39, 0.18);
-  --interp-focus: 0 0 0 3px rgba(37, 99, 235, 0.35);
+  /* Two-tone ring: a surface-coloured gap, then a solid ring that reaches 3:1
+     on every background, so keyboard focus stays visible on buttons. */
+  --interp-focus-ring: #2563eb;
+  --interp-focus: 0 0 0 2px var(--interp-surface), 0 0 0 4px var(--interp-focus-ring);
   --interp-shell: 1440px;
 }
 
@@ -937,6 +940,12 @@ select {
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   background-size: 16px 16px;
+  padding-right: 2.2rem;
+}
+
+/* Every select also carries .input, whose padding shorthand outranks the
+   plain select rule; restate the chevron gap at matching specificity. */
+select.input {
   padding-right: 2.2rem;
 }
 

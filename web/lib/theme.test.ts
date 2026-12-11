@@ -11,7 +11,7 @@ const TOKEN_NAMES = [
   "accent", "accent-hover", "accent-soft", "success", "success-soft", "warning", "warning-soft",
   "danger", "danger-soft", "speaking", "video-bg",
   "lang-en", "lang-en-text", "lang-en-soft", "lang-bn", "lang-bn-text", "lang-bn-soft",
-  "lang-ja", "lang-ja-text", "lang-ja-soft", "radius", "radius-sm", "shadow", "focus",
+  "lang-ja", "lang-ja-text", "lang-ja-soft", "radius", "radius-sm", "shadow", "focus", "focus-ring",
 ];
 
 /** A token name resolves to its value; a literal hex passes through. */
@@ -55,6 +55,9 @@ describe("Daylight tokens", () => {
     ["border-strong", "surface", 3],
     ["border-strong", "surface-2", 3],
     ["speaking", "surface", 3],
+    ["focus-ring", "surface", 3],
+    ["focus-ring", "surface-2", 3],
+    ["focus-ring", "bg", 3],
   ] as const)("%s on %s reaches %s:1", (fg, bg, min) => {
     expect(contrastRatio(colour(fg), colour(bg))).toBeGreaterThanOrEqual(min);
   });
@@ -131,4 +134,21 @@ describe("form field backgrounds", () => {
       expect(body).not.toMatch(/\n\s*background\s*:/);
     },
   );
+});
+
+describe("focus ring", () => {
+  it("draws the --interp-focus shadow in the solid focus-ring colour", () => {
+    expect(tokens["--interp-focus"]).toContain("var(--interp-focus-ring)");
+  });
+});
+
+describe("select padding", () => {
+  // Every select also carries .input, whose padding shorthand outranks a
+  // plain `select` rule; the chevron gap must survive on select.input.
+  it("keeps room for the chevron on select.input", () => {
+    const normalised = css.replace(/\r\n/g, "\n");
+    const start = normalised.indexOf("\nselect.input {");
+    expect(start).toBeGreaterThan(-1);
+    expect(normalised.slice(start, normalised.indexOf("}", start))).toMatch(/padding-right:\s*2\.2rem/);
+  });
 });

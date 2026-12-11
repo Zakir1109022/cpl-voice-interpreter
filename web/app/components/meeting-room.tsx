@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -16,6 +16,17 @@ import { ConnectionState, ParticipantKind, RoomEvent, Track, isAudioTrack } from
 import type { Participant, RemoteParticipant, RemoteTrackPublication } from "livekit-client";
 import type { Language, PairCode } from "@/lib/pairs";
 import { dockButtonClass } from "@/lib/dock-classes";
+import {
+  ROOM_OPTIONS,
+  SCREEN_SHARE_CAPTURE,
+  SCREEN_SHARE_PUBLISH,
+  TRANSLATED_TRACK_PREFIX,
+  isShareLocked,
+  pickStageShare,
+  screenShareErrorMessage,
+  shouldMuteRawAudio,
+  shouldYieldShare,
+} from "@/app/screen-share";
 import { CopyLinkButton } from "./copy-link-button";
 import {
   DEFAULT_PAIR,
@@ -29,9 +40,9 @@ import {
 
 // The shape `useTracks` returns for a concrete (non-placeholder) source.
 type CameraTrackReference = ReturnType<typeof useTracks<[Track.Source.Camera]>>[number];
+type ScreenShareTrackReference = ReturnType<typeof useTracks<[Track.Source.ScreenShare]>>[number];
 
 const STATUS_TOPIC = "interpreter-status";
-const TRANSLATED_TRACK_PREFIX = "translated-";
 
 // How often the translated tracks are sampled for their audio level.
 const SPEAKING_POLL_MS = 250;
@@ -155,6 +166,30 @@ function IconCamera({ off = false, size = 16 }: { off?: boolean; size?: number }
           strokeLinecap="round"
         />
       )}
+    </svg>
+  );
+}
+
+function IconScreen({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="2.5"
+        y="4"
+        width="19"
+        height="13"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path d="M8.5 20.5h7M12 17v3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path
+        d="M12 13.5V8m0 0-2.4 2.4M12 8l2.4 2.4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -326,6 +361,8 @@ function useTranslatedTrackRetry() {
  * Only the remote participants' own microphone tracks are muted. The agent's
  * translated tracks stay subscribed, and the agent keeps its own subscription
  * to the source microphone, which is what the speech recognition needs.
+ * Shared screen audio also stays subscribed, so a video played in a shared tab
+ * is heard; the agent never translates it (it listens to microphones only).
  *
  * Side effect: the LiveKit server clears a publisher's speaking state for a
  * subscriber that unsubscribes from it, so the muted speaker stops pulsing here.
@@ -342,8 +379,7 @@ function useOnlyTranslatedAudio() {
       for (const participant of room.remoteParticipants.values()) {
         if (participant.kind === ParticipantKind.AGENT) continue;
         for (const publication of participant.trackPublications.values()) {
-          if (publication.kind !== Track.Kind.Audio) continue;
-          if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) continue;
+          if (!shouldMuteRawAudio(publication)) continue;
           if (!publication.isSubscribed) continue;
           try {
             publication.setSubscribed(false);
@@ -358,8 +394,7 @@ function useOnlyTranslatedAudio() {
     const handlePublished = (publication: RemoteTrackPublication, participant?: RemoteParticipant) => {
       if (!participant) return;
       if (participant.kind === ParticipantKind.AGENT) return;
-      if (publication.kind !== Track.Kind.Audio) return;
-      if (publication.trackName?.startsWith(TRANSLATED_TRACK_PREFIX)) return;
+      if (!shouldMuteRawAudio(publication)) return;
       try {
         publication.setSubscribed(false);
       } catch {
@@ -486,6 +521,93 @@ function useCameraTracks(): CameraTrackReference[] {
   return useMemo(
     () => tracks.filter((track) => track.participant.kind !== ParticipantKind.AGENT),
     [tracks],
+  );
+}
+
+/**
+ * The screen share that owns the stage, or null when nobody shares.
+ *
+ * The share on stage keeps it for as long as it is live (`pickStageShare`), so
+ * a second share started at the same moment never flips the stage. The agent is
+ * filtered out like it is for cameras.
+ */
+function useStageShare(): ScreenShareTrackReference | null {
+  const tracks = useTracks([Track.Source.ScreenShare], { onlySubscribed: true });
+  const lastSid = useRef<string | null>(null);
+  const humans = tracks.filter(
+    (track) => track.participant.kind !== ParticipantKind.AGENT && track.publication.trackSid,
+  );
+  const pickedSid = pickStageShare(
+    humans.map((track) => ({
+      identity: track.participant.identity,
+      trackSid: track.publication.trackSid,
+    })),
+    lastSid.current,
+  );
+
+  useEffect(() => {
+    lastSid.current = pickedSid;
+  }, [pickedSid]);
+
+  return humans.find((track) => track.publication.trackSid === pickedSid) ?? null;
+}
+
+/**
+ * The people other than the local participant who are publishing a screen share.
+ *
+ * Unlike the stage, this does not wait for the share to be subscribed: the
+ * yield rule must react as soon as a competing share is announced.
+ */
+function useRemoteSharers(localIdentity: string): Participant[] {
+  const tracks = useTracks([Track.Source.ScreenShare], { onlySubscribed: false });
+  return useMemo(
+    () =>
+      tracks
+        .map((track) => track.participant)
+        .filter(
+          (participant) =>
+            participant.kind !== ParticipantKind.AGENT && participant.identity !== localIdentity,
+        ),
+    [tracks, localIdentity],
+  );
+}
+
+function ScreenShareStage({
+  trackRef,
+  cameraTracks,
+  localIdentity,
+  speakingByTranslation,
+}: {
+  trackRef: ScreenShareTrackReference;
+  cameraTracks: CameraTrackReference[];
+  localIdentity: string;
+  speakingByTranslation: Set<string>;
+}) {
+  const isLocal = trackRef.participant.identity === localIdentity;
+  const label = isLocal ? "You are sharing" : `${displayNameOf(trackRef.participant)} is sharing`;
+  return (
+    <div className="stage-share-layout">
+      <figure className="stage-share">
+        {/* `contain`, not `cover`: a cropped slide hides text. */}
+        <VideoTrack trackRef={trackRef} className="stage-share-media" />
+        <figcaption className="stage-share-label">
+          <IconScreen size={14} />
+          {label}
+        </figcaption>
+      </figure>
+      {cameraTracks.length > 0 && (
+        <div className="stage-strip" aria-label="Cameras">
+          {cameraTracks.map((cameraRef) => (
+            <VideoTile
+              key={cameraRef.participant.identity}
+              trackRef={cameraRef}
+              localIdentity={localIdentity}
+              speaking={speakingByTranslation.has(cameraRef.participant.identity)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -626,14 +748,30 @@ function RoomContent() {
   useOnlyTranslatedAudio();
   const speakingByTranslation = useTranslatedSpeaking();
   const cameraTracks = useCameraTracks();
+  const stageShare = useStageShare();
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [screenShareBusy, setScreenShareBusy] = useState(false);
+  const [screenShareError, setScreenShareError] = useState<string | null>(null);
 
   const localIdentity = local.localParticipant.identity;
   const micOn = local.isMicrophoneEnabled;
   const cameraOn = local.isCameraEnabled;
+  const screenShareOn = local.isScreenShareEnabled;
+  const remoteSharers = useRemoteSharers(localIdentity);
+  const otherSharer =
+    stageShare && stageShare.participant.identity !== localIdentity
+      ? stageShare.participant
+      : null;
+  const dockHint = otherSharer
+    ? `${displayNameOf(otherSharer)} is sharing their screen`
+    : screenShareOn
+      ? "You are sharing your screen."
+      : micOn
+        ? "Your voice is being interpreted for the room."
+        : "You are muted. Unmute to speak and be interpreted.";
   const connection = connectionPresentation(connectionState);
 
   const localPair = local.localParticipant.attributes?.pair;
@@ -716,6 +854,71 @@ function RoomContent() {
     }
   };
 
+  // Two shares started within the network delay both go live. The sharer whose
+  // identity sorts later stops, so every client ends up showing the same one.
+  const yieldTo = screenShareOn
+    ? shouldYieldShare(
+        localIdentity,
+        remoteSharers.map((participant) => participant.identity),
+      )
+    : null;
+  const yieldToName = yieldTo
+    ? displayNameOf(remoteSharers.find((participant) => participant.identity === yieldTo)!)
+    : null;
+  useEffect(() => {
+    if (!yieldToName) return;
+    setScreenShareError(`${yieldToName} started sharing at the same time, so their screen is shown.`);
+    local.localParticipant.setScreenShareEnabled(false).catch(() => {
+      setScreenShareError("Could not stop screen sharing. Press Stop sharing.");
+    });
+  }, [yieldToName, local.localParticipant]);
+
+  // Starting is split into pick-then-publish so the lock is checked again after
+  // the browser picker closes: someone may have started sharing while it was open.
+  const startScreenShare = async () => {
+    const tracks = await local.localParticipant.createScreenTracks(SCREEN_SHARE_CAPTURE);
+    const firstSharer = [...(room?.remoteParticipants.values() ?? [])].find(
+      (participant) =>
+        participant.kind !== ParticipantKind.AGENT &&
+        participant.isScreenShareEnabled,
+    );
+    if (firstSharer) {
+      tracks.forEach((track) => track.stop());
+      setScreenShareError(`${displayNameOf(firstSharer)} started sharing first.`);
+      return;
+    }
+    try {
+      for (const track of tracks) {
+        await local.localParticipant.publishTrack(track, SCREEN_SHARE_PUBLISH);
+      }
+    } catch (err) {
+      // Undo a half-published share (video out, audio failed) before reporting.
+      await Promise.allSettled(
+        tracks.map((track) => local.localParticipant.unpublishTrack(track)),
+      );
+      tracks.forEach((track) => track.stop());
+      throw err;
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    setScreenShareBusy(true);
+    setScreenShareError(null);
+    try {
+      if (screenShareOn) {
+        await local.localParticipant.setScreenShareEnabled(false);
+      } else {
+        await startScreenShare();
+      }
+    } catch (err) {
+      setScreenShareError(
+        screenShareOn ? "Could not stop screen sharing." : screenShareErrorMessage(err),
+      );
+    } finally {
+      setScreenShareBusy(false);
+    }
+  };
+
   return (
     <div className="console">
       <header className="topbar">
@@ -772,7 +975,14 @@ function RoomContent() {
 
       <div className="console-body">
         <section className="stage" aria-label="Meeting stage">
-          {cameraTracks.length > 0 ? (
+          {stageShare ? (
+            <ScreenShareStage
+              trackRef={stageShare}
+              cameraTracks={cameraTracks}
+              localIdentity={localIdentity}
+              speakingByTranslation={speakingByTranslation}
+            />
+          ) : cameraTracks.length > 0 ? (
             <div className="stage-grid">
               {cameraTracks.map((trackRef) => (
                 <VideoTile
@@ -828,16 +1038,35 @@ function RoomContent() {
                   {cameraBusy ? "Please wait…" : cameraOn ? "Stop video" : "Start video"}
                 </span>
               </button>
+              <button
+                type="button"
+                className={dockButtonClass({ on: screenShareOn, mutedWhenOff: false })}
+                onClick={toggleScreenShare}
+                disabled={
+                  screenShareBusy ||
+                  isShareLocked(
+                    stageShare?.participant.identity ?? null,
+                    localIdentity,
+                    screenShareOn,
+                  ) ||
+                  connectionState !== ConnectionState.Connected
+                }
+                aria-pressed={screenShareOn}
+                title={screenShareOn ? "Stop sharing your screen" : "Share your screen"}
+              >
+                <span className="dock-btn-icon">
+                  <IconScreen size={20} />
+                </span>
+                <span className="dock-btn-label">
+                  {screenShareBusy ? "Please wait…" : screenShareOn ? "Stop sharing" : "Share screen"}
+                </span>
+              </button>
             </div>
-            <p className="dock-hint">
-              {micOn
-                ? "Your voice is being interpreted for the room."
-                : "You are muted. Unmute to speak and be interpreted."}
-            </p>
+            <p className="dock-hint">{dockHint}</p>
           </div>
 
-          {(micError || cameraError) && (
-            <p className="error-text">{micError ?? cameraError}</p>
+          {(micError || cameraError || screenShareError) && (
+            <p className="error-text">{micError ?? cameraError ?? screenShareError}</p>
           )}
         </section>
 
@@ -873,7 +1102,7 @@ function RoomContent() {
             </p>
           )}
           <div className="roster-foot">
-            <span>You hear the interpretation only — raw voices are muted.</span>
+            <span>You hear the interpretation and shared screen audio — raw voices are muted.</span>
             <span>The interpreter runs in the background.</span>
             <span>Signed in as {displayNameOf(local.localParticipant)}</span>
           </div>
@@ -892,6 +1121,7 @@ export function MeetingRoom({ token, serverUrl }: { token: string; serverUrl: st
       token={token}
       serverUrl={serverUrl}
       connect={true}
+      options={ROOM_OPTIONS}
       data-lk-theme="default"
       style={{ width: "100%" }}
     >

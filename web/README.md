@@ -1,6 +1,6 @@
 # Web client (Next.js + LiveKit)
 
-This Next.js App Router client connects to the LiveKit room created by the Python agent worker. The UI lets a participant pick a **language pair** (`bn-en`, `bn-ja` or `en-ja`) and the language they speak, requests a token from `/api/token` with that language and pair in the token attributes, joins the room, and subscribes only to the translated tracks for their language.
+This Next.js App Router client connects to the LiveKit room created by the Python agent worker. Staff create a meeting at `/` (staff passcode + **language pair**: `bn-en`, `bn-ja` or `en-ja`) and share its signed link; a participant opening the link at `/m/<room>` picks the language they speak, requests a token from `/api/token` with that language and pair in the token attributes, joins the room, and subscribes only to the translated tracks for their language.
 
 Two independent client-side mechanisms shape what the participant hears and sees:
 
@@ -23,11 +23,15 @@ Set:
 - `NEXT_PUBLIC_LIVEKIT_URL` (e.g. `wss://your-project.livekit.cloud`)
 - `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` (server-side for token generation)
 
+Required for meeting links:
+- `STAFF_PASSCODE` - shared staff passcode for creating meetings, at least 16 characters
+- `MEETING_LINK_SECRET` - key that signs meeting links, at least 32 characters; rotating it invalidates every outstanding link
+
 Optional:
-- `LIVEKIT_ROOM_NAME` - shared meeting room, default `interpreter-room`
 - `AGENT_NAME` - worker to dispatch, default `meeting-interpreter` (must match the Python agent)
-- `LANGUAGE_PAIR` - default pair when a join request omits one, default `bn-en`
 - `TOKEN_TTL_SECONDS` - token lifetime, default `3600`
+- `MEETING_LINK_TTL_DAYS` - how long a meeting link stays joinable, default `7`
+- `TRUST_PROXY` - set to `true` only behind exactly one trusted reverse proxy; enables a per-IP lockout after 10 wrong passcodes in 15 minutes
 
 The credentials must belong to the same LiveKit project the Python agent worker runs against.
 
@@ -74,7 +78,8 @@ The active button gets `.dock-btn--live` (green icon and border). A hint line un
 
 ## How it works
 
-- **Token endpoint** (`app/api/token/route.ts`) validates `identity` (1-128 chars of `A-Za-z0-9._@-`), `room` (1-64 chars of `A-Za-z0-9_-`, default `LIVEKIT_ROOM_NAME` / `interpreter-room`), `language` and `pair`. It canonicalizes the pair (`"JA-BN"`, `"bn_ja"`, `"bn, ja"` all normalize to `bn-ja`), creates an AccessToken with `attributes = { language, pair }`, grants room join + subscribe/publish/data, dispatches the `AGENT_NAME` worker (unless the room already has a dispatch for it), and returns `{ token, url }`. The pair also travels to the agent through `roomConfig.metadata` and the dispatch metadata. A join that requests a pair conflicting with the room's existing one is rejected with HTTP 409. Server credentials are only read from server-side env vars and errors are returned as generic messages.
+- **Meeting endpoint** (`app/api/meetings/route.ts`) checks the staff passcode (constant-time) and returns a fresh random room plus a link signed with HMAC-SHA256 over `v1|room|pair|exp`, valid for `MEETING_LINK_TTL_DAYS`.
+- **Token endpoint** (`app/api/token/route.ts`) first verifies the meeting link's signature and expiry (403 `This meeting link is invalid` / `This meeting link has expired`, before LiveKit is contacted), then validates `identity` (1-128 chars of `A-Za-z0-9._@-`), `room` (1-64 chars of `A-Za-z0-9_-`), `language` and `pair`. It canonicalizes the pair (`"JA-BN"`, `"bn_ja"`, `"bn, ja"` all normalize to `bn-ja`), creates an AccessToken with `attributes = { language, pair }`, grants room join + subscribe/publish/data, dispatches the `AGENT_NAME` worker (unless the room already has a dispatch for it), and returns `{ token, url }`. The pair also travels to the agent through `roomConfig.metadata` and the dispatch metadata. A join that requests a pair conflicting with the room's existing one is rejected with HTTP 409. Server credentials are only read from server-side env vars and errors are returned as generic messages.
 - **Status** — the page listens to `interpreter-status` data messages addressed to the local identity (topic `interpreter-status`). The agent publishes them when sessions start, the language is missing/invalid, or pipeline errors occur. The banner renders the tone, the source/target language chips, and the stage of a pipeline error.
 - **Audio routing** — each agent session publishes translated audio under `translated-<target>-<source_identity>` (e.g. a Bengali speaker produces `translated-en-alice`). The SFU restricts each participant's subscriptions so they only receive tracks whose target matches their `language` attribute, and the UI does not need to filter tracks manually.
 - **Only the interpretation is audible** — `useOnlyTranslatedAudio` unsubscribes the remote participants' own microphone tracks and leaves the agent's `translated-*` tracks subscribed. The agent keeps its own subscription to the source microphone; that is what the speech recognition needs.
@@ -86,7 +91,13 @@ The active button gets `.dock-btn--live` (green icon and border). A hint line un
 
 | File | Role |
 |---|---|
-| `app/page.tsx` | The whole client: join form, room console, the three audio/video hooks |
+| `app/page.tsx` | Staff page: passcode + language pair, creates a meeting link |
+| `app/m/[room]/page.tsx` | Client join page for a meeting link: name + language |
+| `app/components/meeting-room.tsx` | The room console and the three audio/video hooks |
+| `app/components/language-info.ts` | Language and pair labels for the UI |
+| `app/components/copy-link-button.tsx` | Copy-to-clipboard with a selectable-text fallback |
+| `app/api/meetings/route.ts` | Passcode check, signed meeting link creation |
+| `lib/` | Pair codes, link signing, passcode/lockout helpers, config (with Vitest tests) |
 | `app/globals.css` | All styling. `var(--interp-*)` design tokens, BEM-ish `--modifier` classes |
 | `app/layout.tsx` | Loads `@livekit/components-styles`, so the stock `VideoTrack` CSS is already global |
 | `app/api/token/route.ts` | Token minting, pair validation, agent dispatch |

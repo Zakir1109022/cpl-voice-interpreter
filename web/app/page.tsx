@@ -1,102 +1,65 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
-import type { Language, PairCode } from "@/lib/pairs";
-import { IconSpark, MeetingRoom } from "./components/meeting-room";
-import {
-  DEFAULT_PAIR,
-  LANGUAGE_INFO,
-  PAIR_INFO,
-  PAIR_ORDER,
-  languagesOf,
-  targetOf,
-} from "./components/language-info";
+import type { PairCode } from "@/lib/pairs";
+import { CopyLinkButton } from "./components/copy-link-button";
+import { IconSpark } from "./components/meeting-room";
+import { DEFAULT_PAIR, PAIR_INFO, PAIR_ORDER } from "./components/language-info";
 
+type CreatedMeeting = { url: string; exp: number };
+
+/** Staff page: create a meeting and share its link with clients. */
 export default function Home() {
-  const [identity, setIdentity] = useState("");
+  const [passcode, setPasscode] = useState("");
   const [pair, setPair] = useState<PairCode>(DEFAULT_PAIR);
-  const [language, setLanguage] = useState<Language>(languagesOf(DEFAULT_PAIR)[0]);
-  const [token, setToken] = useState<string | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  const [created, setCreated] = useState<CreatedMeeting | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const identityInput = useRef<HTMLInputElement>(null);
 
-  const livekitUrl = useMemo(() => {
-    if (url) return url;
-    return process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
-  }, [url]);
-
-  const changePair = (next: PairCode) => {
-    setPair(next);
-    const options = languagesOf(next);
-    if (!options.includes(language)) setLanguage(options[0]);
-  };
-
-  const languageOptions = languagesOf(pair);
-
-  const onJoinSubmit = (event: FormEvent) => {
+  const create = async (event: FormEvent) => {
     event.preventDefault();
-    void fetchToken();
-  };
-
-  const fetchToken = async () => {
-    const entered = (identityInput.current?.value ?? identity).trim();
-    if (!entered) {
-      setError("Enter an identity to join.");
-      return;
-    }
     setError(null);
+    setCreated(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/token", {
+      const res = await fetch("/api/meetings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identity: entered, language, pair }),
+        body: JSON.stringify({ passcode, pair }),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `Token request failed (${res.status})`);
-      }
-      const data = await res.json();
-      setToken(data.token);
-      if (data.url) setUrl(data.url);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Could not create the meeting (${res.status})`);
+      setCreated({ url: data.url, exp: data.exp });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch token");
+      setError(err instanceof Error ? err.message : "Could not create the meeting");
     } finally {
       setLoading(false);
     }
   };
 
-  if (token && livekitUrl) {
-    return (
-      <main>
-        <MeetingRoom token={token} serverUrl={livekitUrl} />
-      </main>
-    );
-  }
+  const fullUrl = created ? `${window.location.origin}${created.url}` : "";
 
   return (
     <main>
-      <form onSubmit={onJoinSubmit} className="join">
+      <form onSubmit={create} className="join">
         <div className="join-head">
           <span className="brand-mark" aria-hidden="true">
             <IconSpark />
           </span>
           <div className="brand-copy">
-            <h1 className="brand-title">Join Meeting</h1>
-            <p className="brand-sub">Live interpretation for the room</p>
+            <h1 className="brand-title">New meeting</h1>
+            <p className="brand-sub">Create a link to share with your clients</p>
           </div>
         </div>
 
         <label className="field">
-          <span className="section-label">Identity</span>
+          <span className="section-label">Staff passcode</span>
           <input
-            ref={identityInput}
-            value={identity}
-            onChange={(e) => setIdentity(e.target.value)}
-            placeholder="e.g. alice"
+            type="password"
+            autoComplete="current-password"
+            value={passcode}
+            onChange={(e) => setPasscode(e.target.value)}
             className="input"
           />
         </label>
@@ -105,7 +68,7 @@ export default function Home() {
           <span className="section-label">Language pair</span>
           <select
             value={pair}
-            onChange={(e) => changePair(e.target.value as PairCode)}
+            onChange={(e) => setPair(e.target.value as PairCode)}
             className="input"
           >
             {PAIR_ORDER.map((option) => (
@@ -116,26 +79,33 @@ export default function Home() {
           </select>
         </label>
 
-        <label className="field">
-          <span className="section-label">Your language</span>
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value as Language)}
-            className="input"
-          >
-            {languageOptions.map((option) => (
-              <option key={option} value={option}>
-                {LANGUAGE_INFO[option].name} (will receive{" "}
-                {LANGUAGE_INFO[targetOf(option, pair)].name} translation)
-              </option>
-            ))}
-          </select>
-        </label>
-
         <button type="submit" className="btn btn--primary join-submit" disabled={loading}>
-          {loading ? "Joining…" : "Join Room"}
+          {loading ? "Creating…" : "Create meeting"}
         </button>
         {error && <p className="error-text join-error">{error}</p>}
+
+        {created && (
+          <div className="field">
+            <label className="field">
+              <span className="section-label">Meeting link</span>
+              <input
+                className="input"
+                readOnly
+                value={fullUrl}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+            <p className="brand-sub">
+              Expires {new Date(created.exp * 1000).toLocaleDateString()}
+            </p>
+            <div className="meeting-actions">
+              <CopyLinkButton text={fullUrl} label="Copy link" />
+              <a className="btn btn--primary" href={created.url}>
+                Join now
+              </a>
+            </div>
+          </div>
+        )}
       </form>
     </main>
   );

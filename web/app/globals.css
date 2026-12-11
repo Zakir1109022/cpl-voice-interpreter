@@ -875,3 +875,9 @@ select optgroup {
 .copy-link-text {
   font-size: 12px;
 }
+
+.meeting-actions {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
